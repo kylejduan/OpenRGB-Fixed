@@ -103,6 +103,12 @@ Replace the profile name with one you saved. Use a single startup entry; if a
 scheduled task owns startup, turn off the application's separate startup option.
 Verify that the saved profile is physically applied at the next login.
 
+If this task controls the hardware directly, you can append
+`--noautoconnect` to skip the local SDK server check. This can save about
+five seconds at startup on Windows with fixed.10. Omit the flag if another
+OpenRGB instance or service already controls the devices and should supply
+them over the SDK.
+
 ## Sleep, hibernation, and resume
 
 The login task does not run again merely because Windows wakes from sleep.

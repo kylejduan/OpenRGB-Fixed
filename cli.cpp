@@ -1399,14 +1399,8 @@ unsigned int cli_pre_detection(int argc, char* argv[])
 
             client->StartClient();
 
-            for(int timeout = 0; timeout < 100; timeout++)
-            {
-                if(client->GetConnected())
-                {
-                    break;
-                }
-                std::this_thread::sleep_for(10ms);
-            }
+            client->WaitForConnection(1s);
+            client->WaitForOnline(5s);
 
             ResourceManager::get()->RegisterNetworkClient(client);
 

@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <mutex>
 #include <thread>
 #include <condition_variable>
@@ -42,7 +44,10 @@ public:
     void            SetPort(unsigned short new_port);
 
     void            StartClient();
+    bool            TryStartLocalClient();
     void            StopClient();
+    bool            WaitForConnection(std::chrono::milliseconds timeout);
+    bool            WaitForOnline(std::chrono::milliseconds timeout);
 
     void            ConnectionThreadFunction();
     void            ListenThreadFunction();
@@ -93,6 +98,14 @@ protected:
 
 
 private:
+    bool            ConfigurePort();
+    void            StartConnectionThread();
+    bool            StartListener();
+    void            StopListener();
+    void            ClearServerControllers();
+    void            ResetControllerRequests();
+    bool            SendPacket(unsigned int index, unsigned int id, const void* data, unsigned int size);
+
     SOCKET          client_sock;
     std::string     client_name;
     net_port        port;
@@ -100,20 +113,24 @@ private:
     unsigned short  port_num;
     std::atomic<bool> client_active;
     bool            client_string_sent;
-    bool            controller_data_received;
+    std::atomic<bool> controller_data_received;
     bool            controller_data_requested;
     bool            protocol_initialized;
-    bool            server_connected;
-    bool            server_initialized;
+    std::atomic<bool> server_connected;
+    std::atomic<bool> server_initialized;
     bool            server_reinitialize;
     unsigned int    server_controller_count;
     bool            server_controller_count_requested;
     bool            server_controller_count_received;
-    unsigned int    server_protocol_version;
+    bool            stale_controller_count_reply;
+    bool            stale_controller_data_reply;
+    std::chrono::steady_clock::time_point stale_reply_deadline;
+    std::atomic<unsigned int> server_protocol_version;
     bool            server_protocol_version_received;
-    bool            change_in_progress;
+    std::atomic<bool> change_in_progress;
     unsigned int    requested_controllers;
     std::mutex      send_in_progress;
+    std::mutex      socket_lifetime_mutex;
 
     std::mutex      connection_mutex;
     std::condition_variable connection_cv;
@@ -125,5 +142,8 @@ private:
     std::vector<NetClientCallback>      ClientInfoChangeCallbacks;
     std::vector<void *>                 ClientInfoChangeCallbackArgs;
 
-    int recv_select(SOCKET s, char *buf, int len, int flags);
+#ifdef _WIN32
+    WSAOVERLAPPED   receive_operation{};
+#endif
+    bool            ReadExact(char* buffer, int remaining);
 };

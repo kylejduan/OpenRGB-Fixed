@@ -13,13 +13,17 @@
 
 #pragma once
 
+#include <chrono>
+#include <atomic>
 #include <vector>
 
 #ifdef WIN32
 /*---------------------------------------------------------*\
 | Windows interferes with std::max unless NOMINMAX defined  |
 \*---------------------------------------------------------*/
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
@@ -41,6 +45,7 @@
 #define INVALID_SOCKET -1
 #define SOCKET_ERROR -1
 #define SD_RECEIVE SHUT_RD
+#define SD_BOTH SHUT_RDWR
 #endif
 
 //Network Port Class
@@ -61,6 +66,7 @@ public:
     bool udp_client(const char * client_name, const char * send_port, const char * recv_port);
     bool tcp_client(const char* client_name, const char * port);
     bool tcp_client_connect();
+    bool tcp_client_connect(std::chrono::milliseconds timeout, const std::atomic<bool>* active = nullptr);
 
     //Function to open a server
     bool        tcp_server(const char * port);
@@ -86,6 +92,8 @@ public:
     SOCKET sock;
 
 private:
+    void release_client_addresses();
+
 #ifdef WIN32
     WSADATA     wsa;
 #endif

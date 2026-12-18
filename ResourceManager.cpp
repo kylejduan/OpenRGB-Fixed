@@ -785,57 +785,25 @@ bool ResourceManager::AttemptLocalConnection()
 
     LOG_DEBUG("[ResourceManager] Attempting local server connection...");
 
-    bool success = false;
-
-    auto_connection_client = new NetworkClient(ResourceManager::get()->GetRGBControllers());
-
-    std::string titleString = "OpenRGB ";
-    titleString.append(VERSION_STRING);
-
-    auto_connection_client->SetName(titleString.c_str());
-    auto_connection_client->StartClient();
-
-    for(int timeout = 0; timeout < 10; timeout++)
-    {
-        if(auto_connection_client->GetConnected())
-        {
-            break;
-        }
-        std::this_thread::sleep_for(5ms);
-    }
-
-    if(!auto_connection_client->GetConnected())
+    auto client = std::make_unique<NetworkClient>(rgb_controllers);
+    client->SetName(std::string("OpenRGB ") + VERSION_STRING);
+    if(!client->TryStartLocalClient())
     {
         LOG_TRACE("[ResourceManager] Client failed to connect");
-        auto_connection_client->StopClient();
-        LOG_TRACE("[ResourceManager] Client stopped");
-
-        delete auto_connection_client;
-
-        auto_connection_client = NULL;
-    }
-    else
-    {
-        ResourceManager::get()->RegisterNetworkClient(auto_connection_client);
-        LOG_TRACE("[ResourceManager] Registered network client");
-
-        success = true;
-
-        /*-------------------------------------------------*\
-        | Wait up to 5 seconds for the client connection to |
-        | retrieve all controllers                          |
-        \*-------------------------------------------------*/
-        for(int timeout = 0; timeout < 1000; timeout++)
-        {
-            if(auto_connection_client->GetOnline())
-            {
-                break;
-            }
-            std::this_thread::sleep_for(5ms);
-        }
+        return(false);
     }
 
-    return success;
+    auto_connection_client = client.release();
+    RegisterNetworkClient(auto_connection_client);
+    LOG_TRACE("[ResourceManager] Registered network client");
+
+    /*-----------------------------------------------------*\
+    | Wait up to 5 seconds for the client connection to     |
+    | retrieve all controllers                              |
+    \*-----------------------------------------------------*/
+    auto_connection_client->WaitForOnline(5s);
+
+    return(true);
 }
 
 std::vector<NetworkClient*>& ResourceManager::GetClients()
@@ -1845,14 +1813,7 @@ void ResourceManager::InitCoroutine()
 
             client->StartClient();
 
-            for(int timeout = 0; timeout < 100; timeout++)
-            {
-                if(client->GetConnected())
-                {
-                    break;
-                }
-                std::this_thread::sleep_for(10ms);
-            }
+            client->WaitForConnection(1s);
 
             RegisterNetworkClient(client);
         }
@@ -1906,7 +1867,11 @@ void ResourceManager::InitCoroutine()
         cli_post_detection();
     }
 
-    init_finished = true;
+    {
+        std::lock_guard<std::mutex> lock(InitializationMutex);
+        init_finished = true;
+    }
+    InitializationFinished.notify_all();
 }
 
 void ResourceManager::HidExitCoroutine()
@@ -2109,15 +2074,8 @@ void ResourceManager::UpdateDetectorSettings()
 
 void ResourceManager::WaitForInitialization()
 {
-    /*-----------------------------------------------------*\
-    | A reliable sychronization of this kind is impossible  |
-    | without the use of a `barrier` implementation, which  |
-    | is only introduced in C++20                           |
-    \*-----------------------------------------------------*/
-    while(!init_finished)
-    {
-        std::this_thread::sleep_for(1ms);
-    };
+    std::unique_lock<std::mutex> lock(InitializationMutex);
+    InitializationFinished.wait(lock, [this] { return init_finished; });
 }
 
 void ResourceManager::WaitForDeviceDetection()

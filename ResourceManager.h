@@ -288,7 +288,9 @@ private:
     /*-----------------------------------------------------*\
     | Initialization completion flag                        |
     \*-----------------------------------------------------*/
-    std::atomic<bool>                           init_finished;
+    bool                                        init_finished;
+    std::mutex                                  InitializationMutex;
+    std::condition_variable                     InitializationFinished;
 
     /*-----------------------------------------------------*\
     | Initial detection flag                                |

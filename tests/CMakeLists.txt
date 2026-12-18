@@ -50,6 +50,19 @@ add_executable(logitech_receiver_enumeration
     "${OPENRGB_SOURCE}/Controllers/LogitechController/LogitechProtocolCommon.cpp")
 add_executable(background_worker
     background_worker.cpp)
+add_executable(network_client
+    network_client.cpp
+    "${OPENRGB_SOURCE}/NetworkClient.cpp"
+    "${OPENRGB_SOURCE}/NetworkProtocol.cpp"
+    "${OPENRGB_SOURCE}/net_port/net_port.cpp"
+    "${OPENRGB_SOURCE}/RGBController/RGBController.cpp"
+    "${OPENRGB_SOURCE}/RGBController/RGBController_Dummy.cpp"
+    "${OPENRGB_SOURCE}/RGBController/RGBController_Network.cpp")
+target_include_directories(network_client PRIVATE "${OPENRGB_SOURCE}/net_port")
+if(WIN32)
+    target_compile_definitions(network_client PRIVATE WIN32 WIN32_LEAN_AND_MEAN)
+    target_link_libraries(network_client PRIVATE ws2_32)
+endif()
 add_executable(logitech_connection_query
     logitech_connection_query.cpp
     "${OPENRGB_SOURCE}/Controllers/LogitechController/LogitechProtocolCommon.cpp")
@@ -64,7 +77,7 @@ add_executable(logitech_lighting_control
     logitech_lighting_control.cpp
     "${OPENRGB_SOURCE}/Controllers/LogitechController/LogitechProtocolCommon.cpp")
 
-foreach(test_target IN ITEMS logitech_receiver_lifetime device_worker_lifetime device_worker_notifications corsair_v2_keepalive corsair_v2_drain corsair_v2_packet corsair_v2_endpoint log_manager logitech_lighting_control background_worker logitech_receiver_watcher logitech_receiver_enumeration logitech_connection_query logitech_lightspeed_modes)
+foreach(test_target IN ITEMS network_client logitech_receiver_lifetime device_worker_lifetime device_worker_notifications corsair_v2_keepalive corsair_v2_drain corsair_v2_packet corsair_v2_endpoint log_manager logitech_lighting_control background_worker logitech_receiver_watcher logitech_receiver_enumeration logitech_connection_query logitech_lightspeed_modes)
     target_compile_features(${test_target} PRIVATE cxx_std_17)
     target_include_directories(${test_target} PRIVATE
         "${OPENRGB_SOURCE}"

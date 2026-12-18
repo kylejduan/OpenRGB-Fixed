@@ -5,6 +5,47 @@ OpenRGB Fixed is an independent fork of upstream OpenRGB
 Original source: <https://github.com/CalcProgrammer1/OpenRGB/tree/5e81e26fcc65d3dacfb76b0a30ec0142ec7bb131>.
 The upstream project is maintained at <https://gitlab.com/CalcProgrammer1/OpenRGB>.
 
+## Standalone startup and SDK waits
+
+On Windows, a standalone launch of fixed.10 spent about five seconds checking
+for a local SDK server. The detection thread gave up after ten 5 ms checks
+and then joined the client thread. That thread could still be waiting for
+four seconds in the socket connection attempt and another second in its retry
+delay. A trace with hardware detection disabled reproduced both the early
+failure message and the delay before the client stopped.
+
+The detection thread now makes one nonblocking loopback connection attempt
+with a 50 ms wait budget. A successful socket goes directly to the SDK client.
+An unsuccessful attempt starts no client threads. The operating system can
+round the wait up or schedule the thread later. Saved and explicit connections
+keep their normal connection timeout and retry behavior.
+
+The client uses notifications for protocol negotiation, controller discovery,
+list refreshes and shutdown. It reads a complete header even when TCP splits
+it across multiple reads. Windows uses a cancellable receive so shutdown can
+join the listener without waiting for a socket timeout. Writes send complete
+packets with a deadline. Socket shutdown wakes a blocked writer when the peer
+stops reading. Rescan notifications discard replies from the previous list,
+and a missing old reply leads to a reconnect. A late protocol reply cannot
+change the format after the client selects legacy mode. Callbacks run after
+releasing their registration mutex, so a callback can unregister itself.
+Headless launches wait for initialization without polling every millisecond.
+
+Three Windows runs against a reserved, non-listening loopback port measured
+median connection-check times including cleanup of about 5,030 ms with
+fixed.10 and 62 ms with the updated client. In a separate Linux test, delaying
+the controller count reply for two seconds reduced median voluntary context
+switches for the test process from 1,844 to 1 over three runs. These results
+cover the isolated SDK paths. They exclude hardware detection and profile
+application.
+
+The `network_client` regression uses the real client and a loopback fixture
+to exercise an absent server, current and legacy handshakes, controller
+transfer, overlapping device list changes, reconnect, an explicit client,
+callback self-unregistration and shutdown with a partial reply or stalled
+writer. A full application fixture checks that explicit command line clients
+list a delayed SDK device before exiting.
+
 ## Shared Logitech receiver handles
 
 A Powerplay receiver can expose both the mat and its paired mouse through the
