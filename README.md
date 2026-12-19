@@ -14,18 +14,20 @@ It is not an official OpenRGB release.
 
 Get the **Windows x64 portable ZIP** and its SHA256 checksum from
 [Releases](https://github.com/kylejduan/OpenRGB-Fixed/releases).
+Starting with fixed.15, [verify the GitHub build attestation](Documentation/Building-Fixed.md#verify-a-release)
+for the ZIP or the extracted `OpenRGB.exe`. The attestation identifies the
+source commit and build workflow. The executable has no Windows Authenticode
+signature, so Windows may show an unknown publisher.
+
 Extract the whole ZIP into a dedicated folder and run `OpenRGB.exe`.
 The [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
 is required. RAM/SMBus access also requires PawnIO and an administrator launch.
 
-Linux and other platforms can [build from source](Documentation/Building-Fixed.md).
+Linux and macOS users can [build from source](Documentation/Building-Fixed.md).
 The [Build and tests workflow](https://github.com/kylejduan/OpenRGB-Fixed/actions/workflows/build.yml)
-builds the Windows and Ubuntu applications and runs the protocol and lifetime
-regression tests automatically on pushes to `main` and pull requests. Automatic
-runs use standard runners without uploading artifacts or saving Qt caches.
-Start it with **Run workflow** to obtain a Windows build artifact; manual runs
-can cache Qt and their build artifacts expire after one day. Hardware
-compatibility still depends on upstream device support.
+builds the application and runs regression tests on Windows, Ubuntu and macOS
+for pushes to `main` and pull requests. Hardware compatibility still depends
+on upstream device support.
 
 ## What is fixed
 
@@ -97,8 +99,8 @@ Read the [root-cause analysis, validation, and provenance](Documentation/Fixes.m
 
 This fork uses a fork-specific binary plugin compatibility version. Plugins built
 for upstream OpenRGB API 4 are rejected; rebuild them against this fork's current
-headers and controller implementation. Releases fixed.11 and fixed.12 use the
-same FIX9 plugin API. Rebuild plugins from older releases. The network SDK
+headers and controller implementation. Releases since fixed.11 share the
+FIX9 plugin API. Rebuild plugins from older releases. The network SDK
 protocol is unchanged.
 
 Reconnect recovery applies to devices behind a legacy Lightspeed or Powerplay

@@ -1,0 +1,32 @@
+[
+  {
+    "file": "qtbase-everywhere-src-5.15.2.tar.xz",
+    "url": "https://download.qt.io/archive/qt/5.15/5.15.2/submodules/qtbase-everywhere-src-5.15.2.tar.xz",
+    "sha256": "909fad2591ee367993a75d7e2ea50ad4db332f05e1c38dd7a5a274e156a4e0f8"
+  },
+  {
+    "file": "qtsvg-everywhere-src-5.15.2.tar.xz",
+    "url": "https://download.qt.io/archive/qt/5.15/5.15.2/submodules/qtsvg-everywhere-src-5.15.2.tar.xz",
+    "sha256": "8bc3c2c1bc2671e9c67d4205589a8309b57903721ad14c60ea21a5d06acb585e"
+  },
+  {
+    "file": "qtimageformats-everywhere-src-5.15.2.tar.xz",
+    "url": "https://download.qt.io/archive/qt/5.15/5.15.2/submodules/qtimageformats-everywhere-src-5.15.2.tar.xz",
+    "sha256": "bf8285c7ce04284527ab823ddc7cf48a1bb79131db3a7127342167f4814253d7"
+  },
+  {
+    "file": "hidapi-0.14.0.tar.gz",
+    "url": "https://codeload.github.com/libusb/hidapi/tar.gz/refs/tags/hidapi-0.14.0",
+    "sha256": "a5714234abe6e1f53647dd8cba7d69f65f71c558b7896ed218864ffcf405bcbd"
+  },
+  {
+    "file": "libusb-1.0.27.tar.gz",
+    "url": "https://codeload.github.com/libusb/libusb/tar.gz/refs/tags/v1.0.27",
+    "sha256": "e8f18a7a36ecbb11fb820bd71540350d8f61bcd9db0d2e8c18a6fb80b214a3de"
+  },
+  {
+    "file": "PawnIOLib-826f756.tar.gz",
+    "url": "https://codeload.github.com/namazso/PawnIOLib/tar.gz/826f7566396f5a4f5c3b75918caebd9737f3cdb5",
+    "sha256": "43d869376c9922ccc25fd1f74df9bf2679fbd573aacbaeb7871191b3d2aa9f8c"
+  }
+]
