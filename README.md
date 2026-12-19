@@ -33,7 +33,13 @@ compatibility still depends on upstream device support.
   server answers, OpenRGB uses that connection to retrieve its devices. The
   client sleeps between replies, handles overlapping rescans, and stops during
   a pending read or send. Explicit command line clients wait for their device
-  list before applying options.
+  list before applying options. If a rescan removes a requested device, the
+  client can use the new device count to continue on the same connection.
+- **Faster Powerplay and Lightspeed detection** drains reports already in
+  each input queue on the first attempt. Failed setups retain the original
+  quiet period on retry. A sleeping receiver slot uses one startup attempt
+  when its dedicated watcher can register it on wake. Device queries retain
+  their full response windows.
 - **Less per-update work:** hidden log messages skip formatting and allocation;
   disabled or unavailable file logging no longer retains a hidden backlog. Corsair V2
   hardware frames reuse their packet storage, and preview repaint requests
@@ -83,8 +89,9 @@ Read the [root-cause analysis, validation, and provenance](Documentation/Fixes.m
 
 This fork uses a fork-specific binary plugin compatibility version. Plugins built
 for upstream OpenRGB API 4 are rejected; rebuild them against this fork's current
-headers and controller implementation. Plugins built for earlier OpenRGB Fixed
-versions also need rebuilding for fixed.11. The network SDK protocol is unchanged.
+headers and controller implementation. Releases fixed.11 and fixed.12 use the
+same FIX9 plugin API. Rebuild plugins from older releases. The network SDK
+protocol is unchanged.
 
 Reconnect recovery applies to devices behind a legacy Lightspeed or Powerplay
 receiver on Windows and macOS. CI builds and tests macOS, but macOS recovery has

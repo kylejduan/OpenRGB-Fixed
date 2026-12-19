@@ -118,6 +118,10 @@ int main(int argc, char** argv)
     for(const auto& entry : devices) assert(entry.second != 0 && entry.second != 0xFF && "No receiver or empty slots");
     assert(link_up.count(1) && link_up.at(1) == !receiver.mouse_asleep);
     assert(link_up.count(7) && link_up.at(7));
+    assert(lightspeedDetectionAttempts(1, link_up, true) == (receiver.mouse_asleep ? 1 : LOGITECH_LIGHTSPEED_DETECT_MAX_RETRY));
+    assert(lightspeedDetectionAttempts(1, link_up, false) == LOGITECH_LIGHTSPEED_DETECT_MAX_RETRY);
+    assert(lightspeedDetectionAttempts(7, link_up, true) == LOGITECH_LIGHTSPEED_DETECT_MAX_RETRY);
+    assert(lightspeedDetectionAttempts(99, link_up, true) == LOGITECH_LIGHTSPEED_DETECT_MAX_RETRY);
     assert(Clock::now() - started < 3500ms);
     if(test == "normal") assert(Clock::now() - started < 500ms && "Stop reading once every device is announced");
     if(test == "enable_notifications")

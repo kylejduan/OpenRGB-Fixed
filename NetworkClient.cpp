@@ -53,6 +53,7 @@ NetworkClient::NetworkClient(std::vector<RGBController *>& control) : controller
     change_in_progress                  = false;
     stale_controller_count_reply        = false;
     stale_controller_data_reply         = false;
+    requested_controllers               = 0;
     ResetControllerRequests();
 
     ListenThread            = NULL;
@@ -364,37 +365,40 @@ void NetworkClient::ConnectionThreadFunction()
             continue;
         }
 
-        if(stale_controller_count_reply || stale_controller_data_reply)
-        {
-            if(!connection_cv.wait_until(lock, stale_reply_deadline, [this]
-            {
-                return !client_active || !server_connected
-                    || (!stale_controller_count_reply && !stale_controller_data_reply);
-            }))
-            {
-                // A server can drop an old request during a rescan. Reconnect
-                // rather than wait indefinitely for its obsolete reply.
-                server_connected = false;
-                lock.unlock();
-                {
-                    std::lock_guard<std::mutex> lifetime(socket_lifetime_mutex);
-                    if(client_sock != INVALID_SOCKET)
-                    {
-#ifdef _WIN32
-                        CancelIoEx(reinterpret_cast<HANDLE>(client_sock), &receive_operation);
-#endif
-                        shutdown(client_sock, SD_BOTH);
-                    }
-                }
-                lock.lock();
-            }
-            continue;
-        }
-
-        if(!server_controller_count_requested)
+        // A count cannot be mistaken for an old device description. Ask
+        // for it immediately, unless a previous count is still in flight.
+        if(!server_controller_count_requested && !stale_controller_count_reply)
         {
             server_controller_count_requested = true;
             SendRequest_ControllerCount();
+        }
+
+        if(stale_controller_count_reply || stale_controller_data_reply)
+        {
+            // Re-evaluate both kinds of requests on any state change. A
+            // second rescan can overtake our count while data is pending.
+            if(std::chrono::steady_clock::now() < stale_reply_deadline)
+            {
+                connection_cv.wait_until(lock, stale_reply_deadline);
+                continue;
+            }
+
+            // A server can drop an old request during a rescan. Reconnect
+            // rather than wait indefinitely for its obsolete reply.
+            server_connected = false;
+            lock.unlock();
+            {
+                std::lock_guard<std::mutex> lifetime(socket_lifetime_mutex);
+                if(client_sock != INVALID_SOCKET)
+                {
+#ifdef _WIN32
+                    CancelIoEx(reinterpret_cast<HANDLE>(client_sock), &receive_operation);
+#endif
+                    shutdown(client_sock, SD_BOTH);
+                }
+            }
+            lock.lock();
+            continue;
         }
 
         if(server_controller_count_received && !server_initialized)
@@ -551,9 +555,9 @@ void NetworkClient::ListenThreadFunction()
 
 void NetworkClient::ResetControllerRequests()
 {
+    // Keep the last requested index until the new count is known.
     controller_data_requested           = false;
     controller_data_received            = false;
-    requested_controllers               = 0;
     server_controller_count             = 0;
     server_controller_count_requested   = false;
     server_controller_count_received    = false;
@@ -610,8 +614,17 @@ void NetworkClient::ProcessReply_ControllerCount(unsigned int data_size, char * 
         }
         memcpy(&server_controller_count, data, sizeof(unsigned int));
 
+        // The server omits replies for removed devices. If the old index
+        // no longer exists, a late reply cannot match any new request.
+        if(requested_controllers >= server_controller_count)
+        {
+            stale_controller_data_reply = false;
+        }
+        if(!stale_controller_data_reply)
+        {
+            requested_controllers = 0;
+        }
         server_controller_count_received    = true;
-        requested_controllers               = 0;
         controller_data_requested           = false;
         connection_cv.notify_all();
 
@@ -624,7 +637,12 @@ void NetworkClient::ProcessReply_ControllerData(unsigned int data_size, char * d
     std::lock_guard<std::mutex> state_lock(connection_mutex);
     if(stale_controller_data_reply)
     {
+        if(dev_idx != requested_controllers)
+        {
+            return;
+        }
         stale_controller_data_reply = false;
+        requested_controllers = 0;
         connection_cv.notify_all();
         return;
     }
@@ -723,9 +741,10 @@ void NetworkClient::ProcessRequest_DeviceListChanged()
     {
         std::lock_guard<std::mutex> lock(connection_mutex);
         change_in_progress = true;
+        const bool already_waiting = stale_controller_count_reply || stale_controller_data_reply;
         stale_controller_count_reply |= server_controller_count_requested && !server_controller_count_received;
         stale_controller_data_reply |= controller_data_requested && !controller_data_received;
-        if(stale_controller_count_reply || stale_controller_data_reply)
+        if(!already_waiting && (stale_controller_count_reply || stale_controller_data_reply))
         {
             stale_reply_deadline = std::chrono::steady_clock::now() + 2s;
         }

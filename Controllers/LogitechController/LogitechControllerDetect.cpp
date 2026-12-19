@@ -57,7 +57,6 @@ using namespace std::chrono_literals;
 | Logitech vendor ID                                    |
 \*-----------------------------------------------------*/
 #define LOGITECH_VID                                0x046D
-#define LOGITECH_LIGHTSPEED_DETECT_MAX_RETRY        10
 
 /*-----------------------------------------------------*\
 | Keyboard product IDs                                  |
@@ -1037,7 +1036,7 @@ REGISTER_HID_DETECTOR_IPU("Logitech X56 Rhino Hotas Throttle",              Dete
 |                                                                                                           |
 \*---------------------------------------------------------------------------------------------------------*/
 
-static RGBController_LogitechLightspeed* BuildLogitechLightspeedDevice(char *path, usages device_usages, uint8_t device_index, uint16_t pid, bool wireless, std::shared_ptr<std::mutex> mutex_ptr, int attempts)
+static RGBController_LogitechLightspeed* BuildLogitechLightspeedDevice(char *path, const usages& device_usages, uint8_t device_index, uint16_t pid, bool wireless, std::shared_ptr<std::mutex> mutex_ptr, int attempts, bool recovering = false)
 {
     /*-----------------------------------------------------------------*\
     | A receiver that is still enumerating may expose its short-report  |
@@ -1051,6 +1050,7 @@ static RGBController_LogitechLightspeed* BuildLogitechLightspeedDevice(char *pat
         return(nullptr);
     }
 
+    const auto started = std::chrono::steady_clock::now();
     LogitechLightspeedController* controller                = new LogitechLightspeedController(long_reports->second.get(), path);
     bool lightspeedDeviceIsValid                            = false;
     int retryCount                                          = 0;
@@ -1058,7 +1058,7 @@ static RGBController_LogitechLightspeed* BuildLogitechLightspeedDevice(char *pat
     while (!lightspeedDeviceIsValid && retryCount < attempts)
     {
         std::this_thread::sleep_for(50ms);
-        controller->lightspeed                              = new logitech_device(path, device_usages, device_index, wireless, mutex_ptr);
+        controller->lightspeed                              = new logitech_device(path, device_usages, device_index, wireless, mutex_ptr, recovering || retryCount > 0);
         lightspeedDeviceIsValid                             = controller->lightspeed->is_valid();
         if(!lightspeedDeviceIsValid)
         {
@@ -1086,26 +1086,39 @@ static RGBController_LogitechLightspeed* BuildLogitechLightspeedDevice(char *pat
             return(nullptr);
         }
 
-        LOG_DEBUG("Added controller in %i retries", retryCount);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+        LOG_INFO("Lightspeed slot %u: ready after %d attempt(s) in %lld ms", device_index,
+                 retryCount, static_cast<long long>(elapsed.count()));
         return(rgb_controller);
     }
     else
     {
         delete controller;
+        if(!recovering)
+        {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+            LOG_INFO("Lightspeed slot %u: unavailable after %d attempt(s) in %lld ms", device_index,
+                     retryCount, static_cast<long long>(elapsed.count()));
+        }
         LOG_DEBUG("Failed to set up device - exceeded retries");
         return(nullptr);
     }
 }
 
-RGBController_LogitechLightspeed* CreateLogitechLightspeedDevice(char *path, usages device_usages, uint8_t device_index, uint16_t pid, bool wireless, std::shared_ptr<std::mutex> mutex_ptr)
+static RGBController_LogitechLightspeed* CreateLogitechLightspeedDeviceWithAttempts(char *path, usages device_usages, uint8_t device_index, uint16_t pid, bool wireless, std::shared_ptr<std::mutex> mutex_ptr, int attempts)
 {
-    RGBController_LogitechLightspeed* rgb_controller = BuildLogitechLightspeedDevice(path, device_usages, device_index, pid, wireless, mutex_ptr, LOGITECH_LIGHTSPEED_DETECT_MAX_RETRY);
+    RGBController_LogitechLightspeed* rgb_controller = BuildLogitechLightspeedDevice(path, device_usages, device_index, pid, wireless, mutex_ptr, attempts);
 
     if(rgb_controller)
     {
         ResourceManager::get()->RegisterRGBController(rgb_controller);
     }
     return(rgb_controller);
+}
+
+RGBController_LogitechLightspeed* CreateLogitechLightspeedDevice(char *path, usages device_usages, uint8_t device_index, uint16_t pid, bool wireless, std::shared_ptr<std::mutex> mutex_ptr)
+{
+    return CreateLogitechLightspeedDeviceWithAttempts(path, device_usages, device_index, pid, wireless, mutex_ptr, LOGITECH_LIGHTSPEED_DETECT_MAX_RETRY);
 }
 
 void DetectLogitechWired(hid_device_info* info, const std::string& /*name*/)
@@ -1258,17 +1271,9 @@ static std::string FindLogitechReceiver(uint16_t dev_pid, const std::string& sho
     return(found);
 }
 
-static bool StartLogitechLightspeedWatcher(const char* path, const usages& device_usages, uint16_t dev_pid, std::shared_ptr<std::mutex> logitech_mutex, const LightspeedSlotList& slot_list, const std::map<uint8_t, bool>& link_up, std::shared_ptr<hid_device> notifications, const std::string& short_report_path)
+static bool StartLogitechLightspeedWatcher(const char* path, const usages& device_usages, uint16_t dev_pid, std::shared_ptr<std::mutex> logitech_mutex, const LightspeedSlotList& slot_list, const std::map<uint8_t, bool>& link_up, std::shared_ptr<hid_device> notifications, const std::string& short_report_path, const json& settings)
 {
     bool shared_handle = false;
-
-    json settings = ResourceManager::get()->GetSettingsManager()->GetSettings("LogitechLightspeed");
-
-    if(settings.contains("reconnect_watcher") && settings["reconnect_watcher"].is_boolean() && !settings["reconnect_watcher"].get<bool>())
-    {
-        LOG_INFO("[Lightspeed watcher] Disabled by LogitechLightspeed.reconnect_watcher");
-        return(false);
-    }
 
     if(!notifications)
     {
@@ -1340,7 +1345,7 @@ static bool StartLogitechLightspeedWatcher(const char* path, const usages& devic
         | lock so rescans and exit never wait on device queries         |
         \*-------------------------------------------------------------*/
         std::string                       mutable_path = receiver_path;
-        RGBController_LogitechLightspeed* created      = BuildLogitechLightspeedDevice(&mutable_path[0], device_usages, slot, dev_pid, true, logitech_mutex, 1);
+        RGBController_LogitechLightspeed* created      = BuildLogitechLightspeedDevice(&mutable_path[0], device_usages, slot, dev_pid, true, logitech_mutex, 1, true);
 
         if(!created)
         {
@@ -1425,7 +1430,9 @@ void DetectLogitechLightspeedReceiver(hid_device_info* info, const std::string& 
     |   bundled short-report collection. Device queries flush and read  |
     |   the shared handle and would otherwise consume those reports.    |
     \*-----------------------------------------------------------------*/
-    hid_device*                 watcher_dev             = short_report_path.empty() ? nullptr : hid_open_path(short_report_path.c_str());
+    const json settings = ResourceManager::get()->GetSettingsManager()->GetSettings("LogitechLightspeed");
+    const bool watcher_enabled = !(settings.contains("reconnect_watcher") && settings["reconnect_watcher"].is_boolean() && !settings["reconnect_watcher"].get<bool>());
+    hid_device*                 watcher_dev = !watcher_enabled || short_report_path.empty() ? nullptr : hid_open_path(short_report_path.c_str());
     std::shared_ptr<hid_device> watcher_notifications;
 
     if(watcher_dev)
@@ -1450,18 +1457,24 @@ void DetectLogitechLightspeedReceiver(hid_device_info* info, const std::string& 
 
     for(wireless_map::iterator wd = wireless_devices.begin(); wd != wireless_devices.end(); wd++)
     {
-        slot_list.emplace_back(wd->second, CreateLogitechLightspeedDevice(path, device_usages, wd->second, dev_pid, true, logitech_mutex));
+        const int attempts = lightspeedDetectionAttempts(wd->second, link_up, watcher_notifications != nullptr);
+        slot_list.emplace_back(wd->second, CreateLogitechLightspeedDeviceWithAttempts(path, device_usages, wd->second, dev_pid, true, logitech_mutex, attempts));
     }
 
     /*-------------------------------------------------*\
     | Watch even when enumeration found nothing: late   |
     |   announcements and wakes still register devices  |
     \*-------------------------------------------------*/
+    if(!watcher_enabled)
+    {
+        LOG_INFO("[Lightspeed watcher] Disabled by LogitechLightspeed.reconnect_watcher");
+        return;
+    }
     if(device_count == 0)
     {
         LOG_INFO("[Lightspeed watcher] No devices enumerated on receiver %04X; waiting for connections", dev_pid);
     }
-    const bool watching = StartLogitechLightspeedWatcher(path, device_usages, dev_pid, logitech_mutex, slot_list, link_up, watcher_notifications, short_report_path);
+    const bool watching = StartLogitechLightspeedWatcher(path, device_usages, dev_pid, logitech_mutex, slot_list, link_up, watcher_notifications, short_report_path, settings);
 
     /*-------------------------------------------------*\
     | A missing receiver is recovered once a rescan     |

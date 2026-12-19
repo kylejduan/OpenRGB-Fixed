@@ -168,6 +168,7 @@ public:
     void UnregisterNetworkClient(NetworkClient* network_client);
 
     std::vector<NetworkClient*>&    GetClients();
+    std::vector<NetworkClient*>     GetClientsSnapshot();
     NetworkServer*                  GetServer();
 
     ProfileManager*                 GetProfileManager();

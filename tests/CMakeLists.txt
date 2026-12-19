@@ -159,7 +159,7 @@ foreach(enumeration_case IN ITEMS normal boot_order asleep stale_reply enable_no
     set_tests_properties(logitech_enumeration_${enumeration_case} PROPERTIES TIMEOUT 20)
 endforeach()
 
-foreach(connection_case IN ITEMS connected error unrelated silent flood)
+foreach(connection_case IN ITEMS connected error unrelated silent flood drain retry_drain)
     add_test(NAME logitech_connection_${connection_case} COMMAND logitech_connection_query ${connection_case})
     set_tests_properties(logitech_connection_${connection_case} PROPERTIES TIMEOUT 20)
 endforeach()

@@ -12,6 +12,7 @@
 #include <LogitechProtocolCommon.h>
 #include <chrono>
 #include <cstring>
+#include <iterator>
 #include <set>
 #include <thread>
 
@@ -39,7 +40,7 @@ const char* logitech_led_locations[] =
     "Group Six"
 };
 
-const int NUM_LOGITECH_LED_LOCATIONS = sizeof(logitech_led_locations);
+const int NUM_LOGITECH_LED_LOCATIONS = static_cast<int>(std::size(logitech_led_locations));
 
 static std::vector<uint16_t> logitech_RGB_pages =
 {
@@ -220,19 +221,24 @@ int getWirelessDevice(usages device_usages, uint16_t pid, wireless_map *wireless
     return((int)wireless_devices->size());
 }
 
-logitech_device::logitech_device(char *path, usages _usages, uint8_t _device_index, bool _wireless)
+int lightspeedDetectionAttempts(uint8_t slot, const std::map<uint8_t, bool>& link_up, bool dedicated_watcher)
 {
-    device_index        = _device_index;
-    location            = path;
-    device_usages       = _usages;
-    wireless            = _wireless;
-    RGB_feature_index   = 0;
-    mutex               = nullptr;
+    // Only a separate notification handle can retain a wake during setup.
+    const auto link = link_up.find(slot);
+    return (dedicated_watcher && link != link_up.end() && !link->second) ? 1 : LOGITECH_LIGHTSPEED_DETECT_MAX_RETRY;
+}
 
-    initialiseDevice();
+logitech_device::logitech_device(char *path, usages _usages, uint8_t _device_index, bool _wireless)
+    : logitech_device(path, _usages, _device_index, _wireless, nullptr, false)
+{
 }
 
 logitech_device::logitech_device(char *path, usages _usages, uint8_t _device_index, bool _wireless, std::shared_ptr<std::mutex> mutex_ptr)
+    : logitech_device(path, _usages, _device_index, _wireless, mutex_ptr, false)
+{
+}
+
+logitech_device::logitech_device(char *path, usages _usages, uint8_t _device_index, bool _wireless, std::shared_ptr<std::mutex> mutex_ptr, bool retry)
 {
     device_index        = _device_index;
     location            = path;
@@ -241,12 +247,12 @@ logitech_device::logitech_device(char *path, usages _usages, uint8_t _device_ind
     RGB_feature_index   = 0;
     mutex               = mutex_ptr;
 
-    initialiseDevice();
+    initialiseDevice(retry);
 }
 
 logitech_device::~logitech_device() = default;
 
-void logitech_device::initialiseDevice()
+void logitech_device::initialiseDevice(bool retry)
 {
     // A device can be created after detection while siblings on the same
     // receiver are painting. Keep the whole query sequence serialized.
@@ -254,11 +260,16 @@ void logitech_device::initialiseDevice()
     if(mutex) guard = std::unique_lock<std::mutex>(*mutex);
 
     bool is_connected = readConnected();
-    flushReadQueue();
+    flushReadQueue(retry ? LOGITECH_PROTOCOL_TIMEOUT : 0);
 
     if(is_connected)
     {
-        getDeviceName();
+        // A missing name already disqualifies this attempt. Do not spend
+        // more query deadlines probing RGB pages on a silent device.
+        if(getDeviceName() == 0)
+        {
+            return;
+        }
 
         /*-----------------------------------------------------------------*\
         | If this is running with DEBUG or higher loglevel then             |
@@ -300,6 +311,11 @@ void logitech_device::initialiseDevice()
 
 bool logitech_device::is_valid()
 {
+    if(device_name.empty())
+    {
+        return(false);
+    }
+
     bool is_connected = connected();
     bool valid_test = false;
 
@@ -307,8 +323,7 @@ bool logitech_device::is_valid()
     {
         LOG_DEBUG("[%s] valid_test - type %i   led_count - %i   RGB_index - %i", device_name.c_str(), logitech_device_type, leds.size(), RGB_feature_index);
 
-        valid_test          = !device_name.empty()                                          // Check if device name exists
-                            && logitech_device_type <= 8                                    // Check if device type has a valid index
+        valid_test          = logitech_device_type <= 8                                     // Check if device type has a valid index
                             && (device_name[0] >= 32 && device_name[0] < 122)               // Check for non valid characters in device name
                             && device_name.length() > 3                                     // Check for valid device names lenght
                             && leds.size() > 0                                              // Check if a device has at least 1 led
@@ -419,6 +434,11 @@ logitech_led logitech_device::getLED_info(uint8_t LED_num)
 
 void logitech_device::flushReadQueue()
 {
+    flushReadQueue(0);
+}
+
+void logitech_device::flushReadQueue(int timeout_ms)
+{
     /*-----------------------------------------------------------------*\
     | Create a buffer for reads                                         |
     \*-----------------------------------------------------------------*/
@@ -431,12 +451,12 @@ void logitech_device::flushReadQueue()
         int flushed     = 0;
         int result      = 1;
 
-        // Bounded in count and time: a receiver streaming notifications
-        // must not stall setup, rescan, or exit.
+        // Drain queued reports immediately on the first attempt. On a
+        // retry allow the original quiet period for slower receivers.
         const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(LOGITECH_QUERY_DEADLINE_MS);
         while( result > 0 && flushed < LOGITECH_FLUSH_LIMIT && std::chrono::steady_clock::now() < deadline )
         {
-            result = hid_read_timeout(dev->second.get(), response.buffer, response.size(), LOGITECH_PROTOCOL_TIMEOUT);
+            result = hid_read_timeout(dev->second.get(), response.buffer, response.size(), timeout_ms);
             if (result > 0)
             {
                 flushed++;

@@ -99,6 +99,11 @@ bool BasicHIDBlock::compare(hid_device_info* info)
 
 ResourceManager* ResourceManager::instance;
 
+// Startup can register clients while the GUI opens. Only the GUI removes
+// them. Stop and join clients outside the registry lock.
+static std::mutex* const network_clients_mutex = new std::mutex;
+static std::recursive_mutex* const client_info_callbacks_mutex = new std::recursive_mutex;
+
 using namespace std::chrono_literals;
 
 ResourceManager *ResourceManager::get()
@@ -277,8 +282,6 @@ void ResourceManager::RegisterRGBController(RGBController *rgb_controller)
         {
             profile_manager->LoadDeviceFromListWithOptions(rgb_controllers_sizes, detection_size_entry_used, rgb_controllers_hw[controller_size_idx], true, false);
         }
-
-        UpdateDeviceList();
     }
 
     detection_prev_size = (unsigned int)rgb_controllers_hw.size();
@@ -424,6 +427,7 @@ void ResourceManager::RegisterPreDetectionHook(PreDetectionHookFunction hook)
 
 void ResourceManager::RegisterClientInfoChangeCallback(ClientInfoChangeCallback new_callback, void * new_callback_arg)
 {
+    std::lock_guard<std::recursive_mutex> lock(*client_info_callbacks_mutex);
     ClientInfoChangeCallbacks.push_back(new_callback);
     ClientInfoChangeCallbackArgs.push_back(new_callback_arg);
 
@@ -432,6 +436,7 @@ void ResourceManager::RegisterClientInfoChangeCallback(ClientInfoChangeCallback 
 
 void ResourceManager::UnregisterClientInfoChangeCallback(ClientInfoChangeCallback callback, void * callback_arg)
 {
+    std::lock_guard<std::recursive_mutex> lock(*client_info_callbacks_mutex);
     for(size_t idx = 0; idx < ClientInfoChangeCallbacks.size(); idx++)
     {
         if(ClientInfoChangeCallbacks[idx] == callback && ClientInfoChangeCallbackArgs[idx] == callback_arg)
@@ -599,6 +604,8 @@ void ResourceManager::UpdateDeviceList()
 
 void ResourceManager::ClientInfoChanged()
 {
+    // Finish posting any queued GUI callback before its target unregisters.
+    std::lock_guard<std::recursive_mutex> lock(*client_info_callbacks_mutex);
     /*-----------------------------------------------------*\
     | Client info has changed, call the callbacks           |
     \*-----------------------------------------------------*/
@@ -734,35 +741,33 @@ void ResourceManager::RegisterNetworkClient(NetworkClient* new_client)
 {
     new_client->RegisterClientInfoChangeCallback(NetworkClientInfoChangeCallback, this);
 
-    clients.push_back(new_client);
+    {
+        std::lock_guard<std::mutex> lock(*network_clients_mutex);
+        clients.push_back(new_client);
+    }
+    // The initial list can already be online by the time we register.
+    NetworkClientInfoChangeCallback(this);
 }
 
 void ResourceManager::UnregisterNetworkClient(NetworkClient* network_client)
 {
-    /*-----------------------------------------------------*\
-    | Stop the disconnecting client                         |
-    \*-----------------------------------------------------*/
-    network_client->StopClient();
-
-    /*-----------------------------------------------------*\
-    | Clear callbacks from the client before removal        |
-    \*-----------------------------------------------------*/
-    network_client->ClearCallbacks();
-
-    /*-----------------------------------------------------*\
-    | Find the client to remove and remove it from the      |
-    | clients list                                          |
-    \*-----------------------------------------------------*/
-    std::vector<NetworkClient*>::iterator client_it = std::find(clients.begin(), clients.end(), network_client);
-
-    if(client_it != clients.end())
     {
+        std::lock_guard<std::mutex> lock(*network_clients_mutex);
+        std::vector<NetworkClient*>::iterator client_it = std::find(clients.begin(), clients.end(), network_client);
+        if(client_it == clients.end())
+        {
+            return;
+        }
         clients.erase(client_it);
+        if(auto_connection_client == network_client)
+        {
+            auto_connection_client = nullptr;
+            auto_connection_active = false;
+        }
     }
 
-    /*-----------------------------------------------------*\
-    | Delete the client                                     |
-    \*-----------------------------------------------------*/
+    network_client->StopClient();
+    network_client->ClearCallbacks();
     delete network_client;
 
     UpdateDeviceList();
@@ -793,15 +798,19 @@ bool ResourceManager::AttemptLocalConnection()
         return(false);
     }
 
-    auto_connection_client = client.release();
-    RegisterNetworkClient(auto_connection_client);
-    LOG_TRACE("[ResourceManager] Registered network client");
-
     /*-----------------------------------------------------*\
     | Wait up to 5 seconds for the client connection to     |
     | retrieve all controllers                              |
     \*-----------------------------------------------------*/
-    auto_connection_client->WaitForOnline(5s);
+    // Publish only after the wait, so the GUI cannot delete a waiting client.
+    client->WaitForOnline(5s);
+    {
+        std::lock_guard<std::mutex> lock(*network_clients_mutex);
+        auto_connection_client = client.get();
+        auto_connection_active = true;
+    }
+    RegisterNetworkClient(client.release());
+    LOG_TRACE("[ResourceManager] Registered network client");
 
     return(true);
 }
@@ -809,6 +818,12 @@ bool ResourceManager::AttemptLocalConnection()
 std::vector<NetworkClient*>& ResourceManager::GetClients()
 {
     return(clients);
+}
+
+std::vector<NetworkClient*> ResourceManager::GetClientsSnapshot()
+{
+    std::lock_guard<std::mutex> lock(*network_clients_mutex);
+    return clients;
 }
 
 ProfileManager* ResourceManager::GetProfileManager()
@@ -1015,25 +1030,17 @@ void ResourceManager::DetectDevices()
 
 void ResourceManager::RescanDevices()
 {
-    /*-----------------------------------------------------*\
-    | If automatic local connection is active, the primary  |
-    | instance is the local server, so send rescan requests |
-    | to the automatic local connection client              |
-    \*-----------------------------------------------------*/
-    if(auto_connection_active && auto_connection_client != NULL)
     {
-        auto_connection_client->SendRequest_RescanDevices();
-    }
-
-    /*-----------------------------------------------------*\
-    | If detection is disabled and there is exactly one     |
-    | client, the primary instance is the connected server, |
-    | so send rescan requests to the first (and only)       |
-    | client                                                |
-    \*-----------------------------------------------------*/
-    else if(!detection_enabled && clients.size() == 1)
-    {
-        clients[0]->SendRequest_RescanDevices();
+        // Keep the selected client alive until the request is sent.
+        std::lock_guard<std::mutex> lock(*network_clients_mutex);
+        if(auto_connection_active && auto_connection_client)
+        {
+            auto_connection_client->SendRequest_RescanDevices();
+        }
+        else if(!detection_enabled && clients.size() == 1)
+        {
+            clients[0]->SendRequest_RescanDevices();
+        }
     }
 
     /*-----------------------------------------------------*\
@@ -1073,7 +1080,9 @@ void ResourceManager::DisableDetection()
 
 void ResourceManager::DetectDevicesCoroutine()
 {
-    DetectDeviceMutex.lock();
+    std::unique_lock<std::mutex> detection_lock(DetectDeviceMutex);
+    try
+    {
 
     hid_device_info*    current_hid_device;
     float               percent                     = 0.0f;
@@ -1569,7 +1578,7 @@ void ResourceManager::DetectDevicesCoroutine()
             .hid_enumerate                  = (hidapi_wrapper_enumerate)                    dlsym(dyn_handle,"hid_enumerate"),
             .hid_free_enumeration           = (hidapi_wrapper_free_enumeration)             dlsym(dyn_handle,"hid_free_enumeration"),
             .hid_close                      = (hidapi_wrapper_close)                        dlsym(dyn_handle,"hid_close"),
-            .hid_error                      = (hidapi_wrapper_error)                        dlsym(dyn_handle,"hid_free_enumeration")
+            .hid_error                      = (hidapi_wrapper_error)                        dlsym(dyn_handle,"hid_error")
         };
 
         hid_devices = wrapper.hid_enumerate(0, 0);
@@ -1696,7 +1705,7 @@ void ResourceManager::DetectDevicesCoroutine()
     \*-----------------------------------------------------*/
     ProcessPostDetection();
 
-    DetectDeviceMutex.unlock();
+    detection_lock.unlock();
 
 #ifdef __linux__
     /*-----------------------------------------------------*\
@@ -1736,6 +1745,12 @@ void ResourceManager::DetectDevicesCoroutine()
         LOG_DIALOG("%s", I2C_ERR_LINUX);
 #endif
     }
+    }
+    catch(...)
+    {
+        detection_is_required = false;
+        throw;
+    }
 }
 
 void ResourceManager::StopDeviceDetection()
@@ -1762,6 +1777,8 @@ void ResourceManager::Initialize(bool tryConnect, bool detectDevices, bool start
 
 void ResourceManager::InitCoroutine()
 {
+    try
+    {
     /*-----------------------------------------------------*\
     | If enabled, try connecting to local server instead of |
     | detecting devices from this instance of OpenRGB       |
@@ -1783,7 +1800,6 @@ void ResourceManager::InitCoroutine()
             | Set auto connection active flag and disable   |
             | detection if the local server was connected   |
             \*---------------------------------------------*/
-            auto_connection_active = true;
             DisableDetection();
         }
 
@@ -1867,6 +1883,17 @@ void ResourceManager::InitCoroutine()
         cli_post_detection();
     }
 
+    }
+    catch(...)
+    {
+        detection_is_required = false;
+        {
+            std::lock_guard<std::mutex> lock(InitializationMutex);
+            init_finished = true;
+        }
+        InitializationFinished.notify_all();
+        throw;
+    }
     {
         std::lock_guard<std::mutex> lock(InitializationMutex);
         init_finished = true;

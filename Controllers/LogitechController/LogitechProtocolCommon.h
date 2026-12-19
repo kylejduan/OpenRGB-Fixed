@@ -275,12 +275,15 @@ struct logitech_led
 
 // link_up, when given, records whether the receiver reported each slot's radio link as established.
 int getWirelessDevice(usages _usages, uint16_t pid, wireless_map *wireless_devices, std::map<uint8_t, bool> *link_up = nullptr);    //Helper function needed outside of class
+constexpr int LOGITECH_LIGHTSPEED_DETECT_MAX_RETRY = 10;
+int lightspeedDetectionAttempts(uint8_t slot, const std::map<uint8_t, bool>& link_up, bool dedicated_watcher);
 
 class logitech_device
 {
 public:
     logitech_device(char *path, usages _usages, uint8_t _device_index, bool _wireless);
     logitech_device(char *path, usages _usages, uint8_t _device_index, bool _wireless, std::shared_ptr<std::mutex> mutex_ptr);
+    logitech_device(char *path, usages _usages, uint8_t _device_index, bool _wireless, std::shared_ptr<std::mutex> mutex_ptr, bool retry);
 
     ~logitech_device();
 
@@ -292,7 +295,7 @@ public:
     features                    feature_list;
     uint8_t                     device_index;
     uint8_t                     RGB_feature_index;      //Stored for quick use
-    uint8_t                     logitech_device_type;
+    uint8_t                     logitech_device_type = 0;
     bool                        wireless;
     std::string                 device_name;
     std::string                 location;
@@ -325,5 +328,6 @@ private:
     uint16_t                    getFeaturePage(uint8_t feature_index);
     int                         getDeviceFeatureList();
     void                        getRGBconfig();
-    void                        initialiseDevice();
+    void                        initialiseDevice(bool retry);
+    void                        flushReadQueue(int timeout_ms);
 };

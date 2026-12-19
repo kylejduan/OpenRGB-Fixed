@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 
 using namespace std::chrono_literals;
@@ -135,6 +136,16 @@ int main()
 
         RGBController_Dummy device;
         device.type = DEVICE_TYPE_KEYBOARD;
+        auto expect_devices = [&](std::initializer_list<std::string> expected)
+        {
+            std::lock_guard<std::mutex> lock(client.ControllerListMutex);
+            assert(devices.size() == expected.size());
+            size_t index = 0;
+            for(const std::string& name : expected)
+            {
+                assert(devices[index++]->name == name);
+            }
+        };
         auto send_device = [&](unsigned int index)
         {
             std::unique_ptr<unsigned char[]> description(device.GetDeviceDescription(version));
@@ -147,18 +158,38 @@ int main()
             Expect(peer, NET_PACKET_ID_REQUEST_CONTROLLER_DATA, i);
             assert(!client.WaitForOnline(10ms));
             device.name = "keyboard " + std::to_string(i);
+            if(i == 0)
+            {
+                device.zones.emplace_back();
+                device.zones.back().name = "Panel";
+                device.zones.back().type = ZONE_TYPE_SINGLE;
+            }
             send_device(i);
+            device.zones.clear();
         }
         assert(client.WaitForOnline(2s));
         assert(client.GetProtocolVersion() == version);
-        assert(devices.size() == 2 && devices[0]->name == "keyboard 0" && devices[1]->name == "keyboard 1");
+        expect_devices({"keyboard 0", "keyboard 1"});
+
+        // A live update with a different zone count must keep the original
+        // controller intact. The old merge indexed past the new zone list.
+        device.name = "keyboard 0";
+        std::unique_ptr<unsigned char[]> changed_layout(device.GetDeviceDescription(version));
+        unsigned int changed_size;
+        std::memcpy(&changed_size, changed_layout.get(), sizeof(changed_size));
+        client.ProcessReply_ControllerData(changed_size, reinterpret_cast<char*>(changed_layout.get()), 0);
+        {
+            std::lock_guard<std::mutex> lock(client.ControllerListMutex);
+            assert(devices[0]->zones.size() == 1 && devices[0]->zones[0].name == "Panel");
+        }
 
         // A single-controller refresh while online still completes.
         client.SendRequest_ControllerData(1);
         Expect(peer, NET_PACKET_ID_REQUEST_CONTROLLER_DATA, 1);
         send_device(1);
         client.WaitOnControllerData();
-        assert(client.GetOnline() && devices.size() == 2);
+        assert(client.GetOnline());
+        expect_devices({"keyboard 0", "keyboard 1"});
 
         // A second rescan overtakes an outstanding count. The old zero
         // must not mark the client online while the new count is pending.
@@ -178,7 +209,46 @@ int main()
         Reply(peer, NET_PACKET_ID_DEVICE_LIST_UPDATED, nullptr, 0);
         send_device(0);
         ReplyCount(peer, 0);
-        assert(client.WaitForOnline(2s) && devices.empty());
+        assert(client.WaitForOnline(2s));
+        expect_devices({});
+
+        // The server drops a request for an index that no longer exists.
+        // Recover the remaining device on this socket, without waiting for
+        // the missing reply or forcing another handshake.
+        Reply(peer, NET_PACKET_ID_DEVICE_LIST_UPDATED, nullptr, 0);
+        ReplyCount(peer, 2);
+        Expect(peer, NET_PACKET_ID_REQUEST_CONTROLLER_DATA, 0);
+        send_device(0);
+        Expect(peer, NET_PACKET_ID_REQUEST_CONTROLLER_DATA, 1);
+        Reply(peer, NET_PACKET_ID_DEVICE_LIST_UPDATED, nullptr, 0);
+        ReplyCount(peer, 1);
+        Expect(peer, NET_PACKET_ID_REQUEST_CONTROLLER_DATA, 0);
+        device.name = "remaining keyboard";
+        send_device(0);
+        assert(client.WaitForOnline(2s));
+        expect_devices({device.name});
+
+        // A replacement may reuse the old index. Even if the new count
+        // arrives first, a late description must not satisfy a fresh request.
+        Reply(peer, NET_PACKET_ID_DEVICE_LIST_UPDATED, nullptr, 0);
+        ReplyCount(peer, 1);
+        Expect(peer, NET_PACKET_ID_REQUEST_CONTROLLER_DATA, 0);
+        Reply(peer, NET_PACKET_ID_DEVICE_LIST_UPDATED, nullptr, 0);
+        Expect(peer, NET_PACKET_ID_REQUEST_CONTROLLER_COUNT);
+        // A further update supersedes that count. Neither the old count
+        // nor data from another index should release the pending slot.
+        Reply(peer, NET_PACKET_ID_DEVICE_LIST_UPDATED, nullptr, 0);
+        Reply(peer, NET_PACKET_ID_REQUEST_CONTROLLER_COUNT, &zero, sizeof(zero));
+        ReplyCount(peer, 1);
+        send_device(1);
+        assert(!client.WaitForOnline(50ms));
+        send_device(0);
+        Expect(peer, NET_PACKET_ID_REQUEST_CONTROLLER_DATA, 0);
+        assert(!client.WaitForOnline(50ms));
+        device.name = "replacement keyboard";
+        send_device(0);
+        assert(client.WaitForOnline(2s));
+        expect_devices({device.name});
 
         // Reconnect on the same port to a legacy server that ignores the version request.
         closesocket(peer);
@@ -197,7 +267,8 @@ int main()
         unsigned int size;
         std::memcpy(&size, description.get(), sizeof(size));
         Reply(peer, NET_PACKET_ID_REQUEST_CONTROLLER_DATA, description.get(), size);
-        assert(client.WaitForOnline(2s) && devices.size() == 1);
+        assert(client.WaitForOnline(2s));
+        expect_devices({device.name});
 
         // The peer stops reading in the middle of a large LED update.
         // Stopping the client must also release a blocked sender.

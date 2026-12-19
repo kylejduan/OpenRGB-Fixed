@@ -7,8 +7,8 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
-#include <iostream>
-#include <QSignalMapper>
+#include <mutex>
+#include <algorithm>
 #include <QCheckBox>
 #include "OpenRGBClientInfoPage.h"
 #include "ResourceManager.h"
@@ -21,13 +21,6 @@ static void UpdateInfoCallback(void * this_ptr)
 
     QMetaObject::invokeMethod(this_obj, "UpdateInfo", Qt::QueuedConnection);
 }
-
-class NetworkClientPointer : public QObject
-{
-public:
-    NetworkClient * net_client;
-    QWidget *       widget;
-};
 
 OpenRGBClientInfoPage::OpenRGBClientInfoPage(QWidget *parent) :
     QFrame(parent),
@@ -53,7 +46,8 @@ OpenRGBClientInfoPage::OpenRGBClientInfoPage(QWidget *parent) :
 
 OpenRGBClientInfoPage::~OpenRGBClientInfoPage()
 {
-
+    ResourceManager::get()->UnregisterClientInfoChangeCallback(UpdateInfoCallback, this);
+    delete ui;
 }
 
 void OpenRGBClientInfoPage::changeEvent(QEvent *event)
@@ -82,17 +76,6 @@ void OpenRGBClientInfoPage::UpdateInfo()
     ui->ClientTree->setColumnWidth(3, 140);
     ui->ClientTree->setColumnWidth(4, 140);
 
-    /*-----------------------------------------------------*\
-    | Set up signal mappers to handle buttons               |
-    \*-----------------------------------------------------*/
-    QSignalMapper* signalMapperDisconnect   = new QSignalMapper(this);
-    QSignalMapper* signalMapperSave         = new QSignalMapper(this);
-    QSignalMapper* signalMapperRescan       = new QSignalMapper(this);
-
-    connect(signalMapperDisconnect, SIGNAL(mappedObject(QObject *)), this, SLOT(onClientDisconnectButton_clicked(QObject *)));
-    connect(signalMapperSave,       SIGNAL(mappedObject(QObject *)), this, SLOT(onClientSaveCheckBox_clicked(QObject *)));
-    connect(signalMapperRescan,     SIGNAL(mappedObject(QObject *)), this, SLOT(onClientRescanButton_clicked(QObject *)));
-
     /*-------------------------------------------------*\
     | Get Client settings                               |
     \*-------------------------------------------------*/
@@ -103,7 +86,7 @@ void OpenRGBClientInfoPage::UpdateInfo()
     /*-----------------------------------------------------*\
     | Loop through all clients in list and display them     |
     \*-----------------------------------------------------*/
-    for(std::size_t client_idx = 0; client_idx < ResourceManager::get()->GetClients().size(); client_idx++)
+    for(NetworkClient* client : ResourceManager::get()->GetClientsSnapshot())
     {
         /*-----------------------------------------------------*\
         | Check to see if this client is in the saved clients   |
@@ -118,8 +101,8 @@ void OpenRGBClientInfoPage::UpdateInfo()
                 {
                     std::string     saved_ip    = client_settings["clients"][saved_client_idx]["ip"];
                     unsigned short  saved_port  = client_settings["clients"][saved_client_idx]["port"];
-                    std::string     client_ip   = ResourceManager::get()->GetClients()[client_idx]->GetIP();
-                    unsigned short  client_port = ResourceManager::get()->GetClients()[client_idx]->GetPort();
+                    std::string     client_ip   = client->GetIP();
+                    unsigned short  client_port = client->GetPort();
 
                     if((client_ip == saved_ip) && (client_port == saved_port))
                     {
@@ -135,8 +118,8 @@ void OpenRGBClientInfoPage::UpdateInfo()
         | client IP addresses and protocol versions in them     |
         \*-----------------------------------------------------*/
         QTreeWidgetItem* new_top_item = new QTreeWidgetItem(ui->ClientTree);
-        new_top_item->setText(0, QString::fromStdString(ResourceManager::get()->GetClients()[client_idx]->GetIP()));
-        new_top_item->setText(1, QString::number(ResourceManager::get()->GetClients()[client_idx]->GetProtocolVersion()));
+        new_top_item->setText(0, QString::fromStdString(client->GetIP()));
+        new_top_item->setText(1, QString::number(client->GetProtocolVersion()));
 
         /*-----------------------------------------------------*\
         | Create the save checkbox                              |
@@ -145,30 +128,28 @@ void OpenRGBClientInfoPage::UpdateInfo()
         ui->ClientTree->setItemWidget(new_top_item, 2, checkbox_save);
         checkbox_save->setChecked(found);
 
-        connect(checkbox_save, SIGNAL(clicked()), signalMapperSave, SLOT(map()));
-
-        NetworkClientPointer * arg_save         = new NetworkClientPointer();
-        arg_save->net_client                    = ResourceManager::get()->GetClients()[client_idx];
-        arg_save->widget                        = checkbox_save;
-
-        signalMapperSave->setMapping(checkbox_save, arg_save);
+        connect(checkbox_save, &QCheckBox::clicked, this, [this, client](bool checked)
+        {
+            const auto clients = ResourceManager::get()->GetClientsSnapshot();
+            if(std::find(clients.begin(), clients.end(), client) == clients.end()) return;
+            SetClientSaved(client, checked);
+        });
 
         /*-----------------------------------------------------*\
         | Create the rescan button if protocol version is 5 or  |
         | greater                                               |
         \*-----------------------------------------------------*/
-        if(ResourceManager::get()->GetClients()[client_idx]->GetProtocolVersion() >= 5)
+        if(client->GetProtocolVersion() >= 5)
         {
             QPushButton* button_rescan              = new QPushButton(tr("Rescan Devices"));
             ui->ClientTree->setItemWidget(new_top_item, 3, button_rescan);
 
-            connect(button_rescan, SIGNAL(clicked()), signalMapperRescan, SLOT(map()));
-
-            NetworkClientPointer * arg_rescan       = new NetworkClientPointer();
-            arg_rescan->net_client                  = ResourceManager::get()->GetClients()[client_idx];
-            arg_rescan->widget                      = button_rescan;
-
-            signalMapperRescan->setMapping(button_rescan, arg_rescan);
+            connect(button_rescan, &QPushButton::clicked, this, [client]()
+            {
+                const auto clients = ResourceManager::get()->GetClientsSnapshot();
+                if(std::find(clients.begin(), clients.end(), client) == clients.end()) return;
+                client->SendRequest_RescanDevices();
+            });
         }
 
         /*-----------------------------------------------------*\
@@ -177,59 +158,49 @@ void OpenRGBClientInfoPage::UpdateInfo()
         QPushButton* button_disconnect          = new QPushButton(tr("Disconnect"));
         ui->ClientTree->setItemWidget(new_top_item, 4, button_disconnect);
 
-        connect(button_disconnect, SIGNAL(clicked()), signalMapperDisconnect, SLOT(map()));
-
-        NetworkClientPointer * arg_disconnect   = new NetworkClientPointer();
-        arg_disconnect->net_client              = ResourceManager::get()->GetClients()[client_idx];
-        arg_disconnect->widget                  = button_disconnect;
-
-        signalMapperDisconnect->setMapping(button_disconnect, arg_disconnect);
-
-        /*-----------------------------------------------------*\
-        | Add child items for each device in the client         |
-        \*-----------------------------------------------------*/
-        for(std::size_t dev_idx = 0; dev_idx < ResourceManager::get()->GetClients()[client_idx]->server_controllers.size(); dev_idx++)
+        connect(button_disconnect, &QPushButton::clicked, this, [client]()
         {
-            /*-----------------------------------------------------*\
-            | Create child tree widget items and display the device |
-            | names in them                                         |
-            \*-----------------------------------------------------*/
-            QTreeWidgetItem* new_item = new QTreeWidgetItem(new_top_item);
-            new_item->setText(0, QString::fromStdString(ResourceManager::get()->GetClients()[client_idx]->server_controllers[dev_idx]->GetName()));
+            ResourceManager::get()->UnregisterNetworkClient(client);
+        });
 
-            /*-----------------------------------------------------*\
-            | Add child items for each zone in the device           |
-            \*-----------------------------------------------------*/
-            for(std::size_t zone_idx = 0; zone_idx < ResourceManager::get()->GetClients()[client_idx]->server_controllers[dev_idx]->zones.size(); zone_idx++)
+        // This queued GUI update runs after the network callback releases
+        // its lock. Copy the display text before a rescan can free a device.
+        struct DeviceInfo
+        {
+            QString     name;
+            QStringList zones;
+        };
+        std::vector<DeviceInfo> devices;
+        {
+            std::lock_guard<std::mutex> lock(client->ControllerListMutex);
+            devices.reserve(client->server_controllers.size());
+            for(RGBController* controller : client->server_controllers)
             {
-                /*-----------------------------------------------------*\
-                | Create child tree widget items and display the zone   |
-                | names, number of LEDs, and types in them              |
-                \*-----------------------------------------------------*/
-                QTreeWidgetItem* new_child = new QTreeWidgetItem();
-
-                std::string zone_str = ResourceManager::get()->GetClients()[client_idx]->server_controllers[dev_idx]->zones[zone_idx].name + ", ";
-                zone_str.append(std::to_string(ResourceManager::get()->GetClients()[client_idx]->server_controllers[dev_idx]->zones[zone_idx].leds_count));
-                zone_str.append(" LEDs, ");
-                // TODO : translate
-                switch(ResourceManager::get()->GetClients()[client_idx]->server_controllers[dev_idx]->zones[zone_idx].type)
+                DeviceInfo info;
+                info.name = QString::fromStdString(controller->GetName());
+                for(const zone& area : controller->zones)
                 {
-                    case ZONE_TYPE_SINGLE:
-                        zone_str.append("Single");
-                    break;
-
-                    case ZONE_TYPE_LINEAR:
-                        zone_str.append("Linear");
-                        break;
-
-                    case ZONE_TYPE_MATRIX:
-                        zone_str.append("Matrix");
-                        break;
+                    QString text = QString::fromStdString(area.name) + ", " + QString::number(area.leds_count) + " LEDs, ";
+                    switch(area.type)
+                    {
+                        case ZONE_TYPE_SINGLE: text += "Single"; break;
+                        case ZONE_TYPE_LINEAR: text += "Linear"; break;
+                        case ZONE_TYPE_MATRIX: text += "Matrix"; break;
+                    }
+                    info.zones.append(text);
                 }
+                devices.push_back(std::move(info));
+            }
+        }
 
-                new_child->setText(0, QString::fromStdString(zone_str));
-
-                new_item->addChild(new_child);
+        for(const DeviceInfo& device : devices)
+        {
+            QTreeWidgetItem* item = new QTreeWidgetItem(new_top_item);
+            item->setText(0, device.name);
+            for(const QString& text : device.zones)
+            {
+                QTreeWidgetItem* child = new QTreeWidgetItem(item);
+                child->setText(0, text);
             }
         }
     }
@@ -261,45 +232,10 @@ void OpenRGBClientInfoPage::on_ClientConnectButton_clicked()
     | Add new client to list and register update callback   |
     \*-----------------------------------------------------*/
     ResourceManager::get()->RegisterNetworkClient(rgb_client);
-
-    rgb_client->RegisterClientInfoChangeCallback(UpdateInfoCallback, this);
 }
 
-void OpenRGBClientInfoPage::onClientDisconnectButton_clicked(QObject * arg)
+void OpenRGBClientInfoPage::SetClientSaved(NetworkClient* save_client, bool saved)
 {
-    /*-----------------------------------------------------*\
-    | Get the pointer to the client from args               |
-    \*-----------------------------------------------------*/
-    NetworkClient * disconnect_client = ((NetworkClientPointer *)arg)->net_client;
-
-    /*-----------------------------------------------------*\
-    | Remove the client from the resource manager, which    |
-    | deletes the client                                    |
-    \*-----------------------------------------------------*/
-    ResourceManager::get()->UnregisterNetworkClient(disconnect_client);
-}
-
-void OpenRGBClientInfoPage::onClientRescanButton_clicked(QObject * arg)
-{
-    /*-----------------------------------------------------*\
-    | Get the pointer to the client from args               |
-    \*-----------------------------------------------------*/
-    NetworkClient * rescan_client = ((NetworkClientPointer *)arg)->net_client;
-
-    /*-----------------------------------------------------*\
-    | Send a rescan request to the client                   |
-    \*-----------------------------------------------------*/
-    rescan_client->SendRequest_RescanDevices();
-}
-
-void OpenRGBClientInfoPage::onClientSaveCheckBox_clicked(QObject * arg)
-{
-    /*-----------------------------------------------------*\
-    | Get the pointer to the client from args               |
-    \*-----------------------------------------------------*/
-    NetworkClient * save_client     = ((NetworkClientPointer *)arg)->net_client;
-    QCheckBox *     save_checkbox   = (QCheckBox *)((NetworkClientPointer *)arg)->widget;
-
     json            client_settings;
 
     /*-------------------------------------------------*\
@@ -307,7 +243,7 @@ void OpenRGBClientInfoPage::onClientSaveCheckBox_clicked(QObject * arg)
     \*-------------------------------------------------*/
     client_settings = ResourceManager::get()->GetSettingsManager()->GetSettings("Client");
 
-    if(save_checkbox->isChecked())
+    if(saved)
     {
         bool found = false;
         for(unsigned int client_idx = 0; client_idx < client_settings["clients"].size(); client_idx++)

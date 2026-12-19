@@ -226,10 +226,6 @@ bool net_port::tcp_client_connect(std::chrono::milliseconds timeout, const std::
             // Winsock reports a failed connect in exceptfds. On Unix a
             // writable socket can also represent failure, so check SO_ERROR.
             fd_set writable, failed;
-            FD_ZERO(&writable);
-            FD_ZERO(&failed);
-            FD_SET(sock, &writable);
-            FD_SET(sock, &failed);
             int error = 0;
             socklen_t len = sizeof(error);
             const auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -241,7 +237,9 @@ bool net_port::tcp_client_connect(std::chrono::milliseconds timeout, const std::
                 {
                     break;
                 }
-                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+                // Rounding down turns the last fraction of a millisecond
+                // into a tight loop of zero-time selects.
+                const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - now);
                 const auto slice = active ? std::min(remaining, std::chrono::milliseconds(50)) : remaining;
                 timeval tv;
                 tv.tv_sec = static_cast<long>(slice.count() / 1000);

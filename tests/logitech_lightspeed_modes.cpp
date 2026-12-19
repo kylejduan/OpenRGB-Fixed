@@ -14,7 +14,11 @@
 #include <thread>
 
 using Packet = std::array<unsigned char, 20>;
-struct hid_device_ { std::deque<Packet> replies; };
+struct hid_device_
+{
+    std::deque<Packet> replies;
+    unsigned char location = 1;
+};
 
 static const unsigned short effects[] = {0x0000, 0x0001, 0x0003, 0x000A};
 
@@ -42,7 +46,7 @@ extern "C" int hid_write(hid_device* dev, const unsigned char* bytes, size_t siz
     {
         reply[4] = request[4];
         if(fn == 0x00 && request[4] == 0xFF) { reply[6] = 1; }                        // One cluster.
-        else if(fn == 0x00 && request[5] == 0xFF) { reply[7] = 1; reply[8] = 4; }    // Logo, four effects.
+        else if(fn == 0x00 && request[5] == 0xFF) { reply[7] = dev->location; reply[8] = 4; }
         else if(fn == 0x00) { reply[6] = effects[request[5]] >> 8; reply[7] = effects[request[5]] & 0xFF; }
         else if(fn == 0x50) { reply[5] = 3; reply[6] = 5; }
         else if(fn == 0x80) { reply[5] = 1; }
@@ -95,6 +99,17 @@ int main()
         rgb.active_mode = index(expected.first);
         rgb.DeviceUpdateMode();
         assert(rgb.ActiveModeUsesHostColors() == expected.second && "Periodic refresh classification");
+    }
+    // The last named location is 11. Unknown IDs must use numeric labels.
+    for(unsigned char location : {11, 12, 255})
+    {
+        mouse.location = location;
+        auto* other = new LogitechLightspeedController(&mouse, path);
+        other->lightspeed = new logitech_device(path, bundle, 1, false);
+        RGBController_LogitechLightspeed test(other);
+        assert(test.zones.size() == 1 && test.leds.size() == 1);
+        assert(test.zones[0].name == (location == 11 ? "Group Six Zone" : "Zone 0"));
+        assert(test.leds[0].name == (location == 11 ? "Group Six LED" : "LED 0"));
     }
     std::puts("PASS: only static host-painted Lightspeed modes are refreshed");
 }

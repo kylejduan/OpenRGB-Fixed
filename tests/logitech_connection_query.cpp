@@ -21,6 +21,7 @@ struct hid_device_
     std::string mode;
     std::deque<Report> queue;
     size_t flood_reads = 0;
+    size_t empty_waits = 0;
 };
 
 extern "C" void hid_close(hid_device*) {}
@@ -32,6 +33,11 @@ extern "C" int hid_write(hid_device* dev, const unsigned char* bytes, size_t siz
     const unsigned char slot = bytes[1];
     if(dev->mode == "connected")       dev->queue.push_back({0x10, slot, 0x81, 0x02, 0x00, 0x01, 0x00});
     else if(dev->mode == "error")      dev->queue.push_back({0x10, slot, 0x8F, 0x81, 0x02, 0x09, 0x00});
+    else if(dev->mode == "drain" || dev->mode == "retry_drain")
+    {
+        dev->queue.push_back({0x10, slot, 0x8F, 0x81, 0x02, 0x09, 0x00});
+        dev->queue.push_back({0x10, 0x07, 0x41, 0x0C, 0xA9, 0x5F, 0x40});
+    }
     else if(dev->mode == "unrelated")
     {
         dev->queue.push_back({0x10, 0x07, 0x41, 0x0C, 0xA9, 0x5F, 0x40});        // Another slot's link report.
@@ -52,6 +58,7 @@ extern "C" int hid_read_timeout(hid_device* dev, unsigned char* bytes, size_t si
     if(dev->queue.empty())
     {
         assert(timeout_ms >= 0 && "Receiver reads must have a deadline");
+        if(timeout_ms > 0) ++dev->empty_waits;
         std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
         return 0;
     }
@@ -78,6 +85,33 @@ int main(int argc, char** argv)
     auto mutex = std::make_shared<std::mutex>();
 
     const auto started = Clock::now();
+    if(receiver.mode == "drain" || receiver.mode == "retry_drain")
+    {
+        // The Powerplay mat and mouse share both report queues. Each
+        // connection query has an immediate reply followed by stale input.
+        hid_device_ long_reports;
+        bundle.emplace(2, std::shared_ptr<hid_device>(&long_reports, hid_close));
+        for(unsigned char slot : {7, 1})
+        {
+            long_reports.queue.push_back(Report(20, 0x11));
+            long_reports.queue.push_back(Report(20, 0x11));
+            logitech_device device(path, bundle, slot, true, mutex, receiver.mode == "retry_drain");
+            assert(receiver.queue.empty() && long_reports.queue.empty());
+        }
+        std::printf("Two slots, two interfaces: %lld us, %zu empty waits\n",
+                    static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count()),
+                    receiver.empty_waits + long_reports.empty_waits);
+        if(receiver.mode == "drain")
+        {
+            assert(receiver.empty_waits == 0 && long_reports.empty_waits == 0);
+        }
+        else
+        {
+            assert(receiver.empty_waits == 2 && long_reports.empty_waits == 2);
+        }
+        return 0;
+    }
+
     logitech_device device(path, bundle, 1, true, mutex);
     const bool connected = device.connected();
     const auto elapsed = Clock::now() - started;

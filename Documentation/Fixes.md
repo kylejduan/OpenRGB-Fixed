@@ -26,7 +26,7 @@ it across multiple reads. Windows uses a cancellable receive so shutdown can
 join the listener without waiting for a socket timeout. Writes send complete
 packets with a deadline. Socket shutdown wakes a blocked writer when the peer
 stops reading. Rescan notifications discard replies from the previous list,
-and a missing old reply leads to a reconnect. A late protocol reply cannot
+and a missing ambiguous reply leads to a reconnect. A late protocol reply cannot
 change the format after the client selects legacy mode. Callbacks run after
 releasing their registration mutex, so a callback can unregister itself.
 Headless launches wait for initialization without polling every millisecond.
@@ -45,6 +45,45 @@ transfer, overlapping device list changes, reconnect, an explicit client,
 callback self-unregistration and shutdown with a partial reply or stalled
 writer. A full application fixture checks that explicit command line clients
 list a delayed SDK device before exiting.
+
+### Rescans and connection waits in fixed.12
+
+The server skips a requested description if its index no longer exists.
+The client used to wait two seconds for that reply and then reconnect. It
+now requests the new count as soon as any old count reply has been consumed.
+If the index is outside the new list, the client can immediately enumerate
+the remaining devices. When the index can be reused, the client still waits
+for the old description or reconnects at the original deadline. Further
+notifications cannot keep extending that deadline. The loopback test covers
+both cases, including an unrelated reply and a second overlapping rescan.
+
+The SDK client tab copies names and zone details under the controller list
+lock before building the Qt tree. Its buttons use connections owned by the
+widgets. In an offscreen Qt test, 100 updates grew the old tab from 3 to
+303 signal mappers. The new tab created none. The test also checked device
+replacement, saved clients and disconnection.
+
+TCP connection waits round a fractional millisecond up. Rounding down
+previously made the last part of the wait poll repeatedly with a zero
+timeout.
+
+## Logitech input queues
+
+Before fixed.12, each device setup waited 300 ms per interface for an empty
+queue to return. A Powerplay mat and mouse sharing two interfaces paid this
+cost four times. The first attempt now discards only reports already available.
+If setup fails, retries retain the original 300 ms quiet period. A receiver
+slot reported asleep uses one attempt when a separate, enabled watcher handle
+can observe its wake. Shared or disabled watchers retain ten attempts. A
+missing name ends an attempt before further feature queries. The 64-report
+and one-second drain limits remain. Connection checks, matched replies,
+receiver announcements and RGB power recovery keep their own deadlines.
+
+The `logitech_connection_drain` test feeds queued reports to both interfaces
+for two slots. Three Windows runs with a simulated receiver took 1.24 to
+1.26 seconds on fixed.11 and 61 to 62 microseconds with the new drain. The
+test checks the queue contents and absence of blocking reads on empty queues.
+These timings exclude real device response times.
 
 ## Shared Logitech receiver handles
 
