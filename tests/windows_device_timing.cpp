@@ -20,7 +20,12 @@ int main()
         DeviceTiming::Registered(typeid(Known));
         assert(!DeviceTiming::Requested());
         {
-            DeviceTiming::Activity first;
+            DeviceTiming::Activity check(DeviceTiming::Use::Single);
+            assert(DeviceTiming::Requested());
+        }
+        assert(!DeviceTiming::Requested());
+        {
+            DeviceTiming::Activity first(DeviceTiming::Use::Single);
             assert(DeviceTiming::Requested());
             { DeviceTiming::Activity nested; }
             std::thread other([] {
@@ -32,6 +37,8 @@ int main()
             std::this_thread::sleep_for(2600ms);
             assert(DeviceTiming::Requested());
         }
+        assert(DeviceTiming::Requested());
+        { DeviceTiming::Activity check(DeviceTiming::Use::Single); }
         assert(DeviceTiming::Requested());
         const auto limit = std::chrono::steady_clock::now() + 5s;
         while(DeviceTiming::Requested() && std::chrono::steady_clock::now() < limit)

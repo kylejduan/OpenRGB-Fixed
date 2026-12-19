@@ -257,13 +257,13 @@ void RGBController_LogitechLightspeed::DeviceUpdateMode()
 
 int RGBController_LogitechLightspeed::ReadLightingControl(int deadline_ms)
 {
-    DeviceTiming::Activity timing;
+    DeviceTiming::Activity timing(DeviceTiming::Use::Single);
     return(controller->lightspeed->readSoftwareControl(deadline_ms));
 }
 
 int RGBController_LogitechLightspeed::ReadLightingPower(int deadline_ms)
 {
-    DeviceTiming::Activity timing;
+    DeviceTiming::Activity timing(DeviceTiming::Use::Single);
     return(controller->lightspeed->readRgbPowerMode(deadline_ms));
 }
 

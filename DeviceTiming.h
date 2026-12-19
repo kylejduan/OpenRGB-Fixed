@@ -7,6 +7,8 @@
 // the controller and plugin interfaces do not change.
 namespace DeviceTiming
 {
+enum class Use { Burst, Single };
+
 #ifdef _WIN32
 class Session
 {
@@ -20,7 +22,7 @@ public:
 class Activity
 {
 public:
-    Activity();
+    explicit Activity(Use use = Use::Burst);
     ~Activity();
     Activity(const Activity&) = delete;
     Activity& operator=(const Activity&) = delete;
@@ -31,7 +33,7 @@ void Registered(const std::type_info& controller);
 void RequireContinuous();
 bool Requested();
 #else
-struct Activity { Activity() {} };
+struct Activity { explicit Activity(Use = Use::Burst) {} };
 inline void AllowScoped(const std::type_info&) {}
 #endif
 }

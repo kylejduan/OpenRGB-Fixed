@@ -18,7 +18,10 @@ Device removal uses the same retry and recovery logic as the HIDAPI path.
 OpenRGB used to request a 0.5 ms timer interval every 500 ms for the
 entire session. It now requests precision during hardware discovery and
 timed device operations and releases it after two quiet seconds, checked
-every 500 ms. A matching multimedia timer request protects against another
+every 500 ms. Receiver ownership checks and keyboard keepalives release
+precision as soon as the query finishes unless another update still needs
+it. Outside direct mode the keyboard worker waits for a mode change or
+shutdown. A matching multimedia timer request protects against another
 component releasing its own request. The timer thread sleeps until needed.
 
 This behavior applies when all local controllers use the scoped timing

@@ -27,6 +27,15 @@ struct RGBController_CorsairV2HW::KeepaliveState
     std::thread             worker;
     bool                    direct = true;
     std::chrono::milliseconds poll{0}, refresh{0};
+
+    void SetDirect(bool enabled)
+    {
+        if(enabled && !direct)
+        {
+            changed.notify_one();
+        }
+        direct = enabled;
+    }
 };
 
 /**------------------------------------------------------------------*\
@@ -279,13 +288,13 @@ void RGBController_CorsairV2HW::DeviceUpdateLEDs()
     assert(keepalive_thread != nullptr);
     std::lock_guard<std::mutex> lock(keepalive_thread->mutex);
     // SetCustomMode followed by an LED update does not call DeviceUpdateMode.
-    keepalive_thread->direct = active_mode == 0;
+    keepalive_thread->SetDirect(active_mode == 0);
+    DeviceTiming::Activity timing;
     SendLEDs();
 }
 
 void RGBController_CorsairV2HW::SendLEDs()
 {
-    DeviceTiming::Activity timing;
     last_update_time = std::chrono::steady_clock::now();
 
     controller->SetLedsDirect(buffer_map);
@@ -305,7 +314,7 @@ void RGBController_CorsairV2HW::DeviceUpdateMode()
 {
     assert(keepalive_thread != nullptr);
     std::lock_guard<std::mutex> lock(keepalive_thread->mutex);
-    keepalive_thread->direct = active_mode == 0;
+    keepalive_thread->SetDirect(active_mode == 0);
 }
 
 void RGBController_CorsairV2HW::KeepaliveThread()
@@ -313,13 +322,18 @@ void RGBController_CorsairV2HW::KeepaliveThread()
     std::unique_lock<std::mutex> lock(keepalive_thread->mutex);
     while(keepalive_thread_run.load())
     {
-        if(keepalive_thread->direct)
+        if(!keepalive_thread->direct)
         {
-            if((std::chrono::steady_clock::now() - last_update_time) >
-                keepalive_thread->refresh)
+            keepalive_thread->changed.wait(lock, [this]
             {
-                SendLEDs();
-            }
+                return !keepalive_thread_run.load() || keepalive_thread->direct;
+            });
+            continue;
+        }
+        if(std::chrono::steady_clock::now() - last_update_time > keepalive_thread->refresh)
+        {
+            DeviceTiming::Activity timing(DeviceTiming::Use::Single);
+            SendLEDs();
         }
         keepalive_thread->changed.wait_for(lock, keepalive_thread->poll, [this] { return !keepalive_thread_run.load(); });
     }

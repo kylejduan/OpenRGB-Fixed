@@ -105,6 +105,7 @@ Timer& State()
 }
 
 thread_local unsigned depth = 0;
+thread_local bool burst = false;
 }
 
 Session::Session()
@@ -134,8 +135,11 @@ Session::~Session()
     timer.worker.join();
 }
 
-Activity::Activity()
+Activity::Activity(Use use)
 {
+    // A one-shot query may itself cause a burst of lighting updates.
+    // Preserve the longest lifetime requested anywhere in this scope.
+    burst = (depth && burst) || use == Use::Burst;
     if(depth++ == 0)
     {
         Timer& timer = State();
@@ -153,9 +157,14 @@ Activity::~Activity()
     {
         Timer& timer = State();
         std::lock_guard<std::mutex> lock(timer.mutex);
-        if(--timer.users == 0)
+        const auto now = Clock::now();
+        if(burst)
         {
-            timer.last_use = Clock::now();
+            timer.last_use = now;
+        }
+        if(--timer.users == 0 && !timer.continuous && now - timer.last_use >= 2s)
+        {
+            timer.Release();
         }
     }
 }
