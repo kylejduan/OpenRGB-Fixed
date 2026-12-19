@@ -29,6 +29,10 @@ compatibility still depends on upstream device support.
 
 ## What is fixed
 
+- **Lower Windows idle activity** lets the Powerplay receiver wait for
+  notifications and scheduled checks. Supported controllers release the
+  high-resolution timer after a quiet period. Plugins and other hardware
+  keep the continuous timing request for compatibility.
 - **Hardware discovery** overlaps the Windows HID inventory with memory
   detection. It reuses USB and receiver information within one scan and
   avoids repeated board queries and memory reads. New scans still look

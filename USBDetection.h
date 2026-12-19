@@ -21,6 +21,10 @@ public:
     USBDetection(const USBDetection&) = delete;
     USBDetection& operator=(const USBDetection&) = delete;
 
+    bool Attempted() const { return attempted; }
+    bool Complete() const { return complete; }
+    size_t Count() const { return ids.size(); }
+
     static bool MayHave(uint16_t vendor, uint16_t product)
     {
         if(!current)

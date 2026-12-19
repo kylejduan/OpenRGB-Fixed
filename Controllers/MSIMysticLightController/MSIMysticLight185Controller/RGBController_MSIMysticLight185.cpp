@@ -10,6 +10,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include "DeviceTiming.h"
 #include "RGBController_MSIMysticLight185.h"
 #include "LogManager.h"
 
@@ -69,6 +70,7 @@ RGBController_MSIMysticLight185::RGBController_MSIMysticLight185
     MSIMysticLight185Controller* controller_ptr
     )
 {
+    DeviceTiming::AllowScoped(typeid(RGBController_MSIMysticLight185));
     controller  = controller_ptr;
 
     name        = controller->GetDeviceName();
@@ -250,6 +252,7 @@ void RGBController_MSIMysticLight185::ResizeZone
     int new_size
     )
 {
+    DeviceTiming::Activity timing;
     if((size_t)zone >= zones.size())
     {
         return;
@@ -270,6 +273,7 @@ void RGBController_MSIMysticLight185::ResizeZone
 
 void RGBController_MSIMysticLight185::DeviceUpdateLEDs()
 {
+    DeviceTiming::Activity timing;
     for(std::size_t zone_idx = 0; zone_idx < zones.size(); ++zone_idx)
     {
         for(int led_idx = zones[zone_idx].leds_count - 1; led_idx >= 0; led_idx--)
@@ -282,6 +286,7 @@ void RGBController_MSIMysticLight185::DeviceUpdateLEDs()
 
 void RGBController_MSIMysticLight185::UpdateZoneLEDs(int zone)
 {
+    DeviceTiming::Activity timing;
     for(int led_idx = zones[zone].leds_count - 1; led_idx >= 0; led_idx--)
     {
         UpdateLed(zone, led_idx);
@@ -294,6 +299,7 @@ void RGBController_MSIMysticLight185::UpdateSingleLED
     int led
     )
 {
+    DeviceTiming::Activity timing;
     int zone_index = IndexOfZoneForType((MSI_ZONE)leds[led].value);
 
     if(zone_index == -1)
@@ -309,6 +315,7 @@ void RGBController_MSIMysticLight185::UpdateSingleLED
 
 void RGBController_MSIMysticLight185::DeviceUpdateMode()
 {
+    DeviceTiming::Activity timing;
     if(modes[active_mode].value == MSI_MODE_DIRECT_DUMMY)
     {
         controller->SetDirectMode(true);
@@ -322,6 +329,7 @@ void RGBController_MSIMysticLight185::DeviceUpdateMode()
 
 void RGBController_MSIMysticLight185::DeviceSaveMode()
 {
+    DeviceTiming::Activity timing;
      controller->Update(true);
 }
 

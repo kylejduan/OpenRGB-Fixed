@@ -19,6 +19,10 @@
 #include "LogitechProtocolCommon.h"
 #include "LogitechLightspeedReceiverWatcher.h"
 #include "HIDDetection.h"
+#include "DeviceTiming.h"
+#ifdef _WIN32
+#include "LightspeedNotifications_Windows.h"
+#endif
 #include "ProfileManager.h"
 #include "SettingsManager.h"
 #include "LogitechG203LController.h"
@@ -1173,13 +1177,14 @@ usages BundleLogitechUsages(hid_device_info* info, std::string* short_report_pat
     // Trust only a complete, unambiguous pair from this scan. Multiple
     // receivers, extra usages and devices still arriving need a fresh list.
     const hid_device_info* long_report = ScopedHIDList::OnlySibling(info);
-    if(long_report && info->usage == 1 && long_report->usage == 2 &&
+    if(info->interface_number == 2 && long_report && info->usage == 1 && long_report->usage == 2 &&
        long_report->usage_page == info->usage_page && info->path && long_report->path)
     {
         std::unique_ptr<hid_device, decltype(&hid_close)> short_dev(hid_open_path(info->path), hid_close);
         std::unique_ptr<hid_device, decltype(&hid_close)> long_dev(hid_open_path(long_report->path), hid_close);
         if(short_dev && long_dev)
         {
+            LOG_DEBUG("[Lightspeed] Reusing report pair for receiver %04X", info->product_id);
             temp_usages.emplace(1, std::move(short_dev));
             temp_usages.emplace(2, std::move(long_dev));
             if(short_report_path)
@@ -1191,6 +1196,7 @@ usages BundleLogitechUsages(hid_device_info* info, std::string* short_report_pat
     }
 #endif
 
+    LOG_DEBUG("[Lightspeed] Enumerating report interfaces for receiver %04X", info->product_id);
     HIDDeviceList enumeration(hid_enumerate(info->vendor_id, info->product_id), hid_free_enumeration);
     hid_device_info* temp_info = enumeration.get();
     while(temp_info)
@@ -1293,11 +1299,11 @@ static std::string FindLogitechReceiver(uint16_t dev_pid, const std::string& sho
     return(found);
 }
 
-static bool StartLogitechLightspeedWatcher(const char* path, const usages& device_usages, uint16_t dev_pid, std::shared_ptr<std::mutex> logitech_mutex, const LightspeedSlotList& slot_list, const std::map<uint8_t, bool>& link_up, std::shared_ptr<hid_device> notifications, const std::string& short_report_path, const json& settings)
+static bool StartLogitechLightspeedWatcher(const char* path, const usages& device_usages, uint16_t dev_pid, std::shared_ptr<std::mutex> logitech_mutex, const LightspeedSlotList& slot_list, const std::map<uint8_t, bool>& link_up, std::shared_ptr<hid_device> notifications, std::unique_ptr<LightspeedNotificationSource> events, const std::string& short_report_path, const json& settings)
 {
     bool shared_handle = false;
 
-    if(!notifications)
+    if(!notifications && !events)
     {
         const usages::const_iterator shared = device_usages.find(1);
 
@@ -1329,6 +1335,7 @@ static bool StartLogitechLightspeedWatcher(const char* path, const usages& devic
     LogitechLightspeedReceiverWatcher*                 self    = watcher.get();
     const std::string                                  receiver_path(path);
 
+    watcher->SetEventSource(std::move(events));
     if(shared_handle)
     {
         watcher->SetSharedReadLock(logitech_mutex);
@@ -1366,6 +1373,7 @@ static bool StartLogitechLightspeedWatcher(const char* path, const usages& devic
         | One attempt per scheduled retry, built outside the background |
         | lock so rescans and exit never wait on device queries         |
         \*-------------------------------------------------------------*/
+        DeviceTiming::Activity create_timing;
         std::string                       mutable_path = receiver_path;
         RGBController_LogitechLightspeed* created      = BuildLogitechLightspeedDevice(&mutable_path[0], device_usages, slot, dev_pid, true, logitech_mutex, 1, true);
 
@@ -1454,12 +1462,20 @@ void DetectLogitechLightspeedReceiver(hid_device_info* info, const std::string& 
     \*-----------------------------------------------------------------*/
     const json settings = ResourceManager::get()->GetSettingsManager()->GetSettings("LogitechLightspeed");
     const bool watcher_enabled = !(settings.contains("reconnect_watcher") && settings["reconnect_watcher"].is_boolean() && !settings["reconnect_watcher"].get<bool>());
-    hid_device*                 watcher_dev = !watcher_enabled || short_report_path.empty() ? nullptr : hid_open_path(short_report_path.c_str());
+    std::unique_ptr<LightspeedNotificationSource> events;
     std::shared_ptr<hid_device> watcher_notifications;
-
-    if(watcher_dev)
+    if(watcher_enabled && !short_report_path.empty())
     {
-        watcher_notifications = std::shared_ptr<hid_device>(watcher_dev, hid_close);
+#ifdef _WIN32
+        events = OpenLightspeedNotifications(short_report_path);
+#endif
+        if(!events)
+        {
+            if(hid_device* watcher_dev = hid_open_path(short_report_path.c_str()))
+            {
+                watcher_notifications.reset(watcher_dev, hid_close);
+            }
+        }
     }
 
     wireless_map                wireless_devices;
@@ -1479,7 +1495,7 @@ void DetectLogitechLightspeedReceiver(hid_device_info* info, const std::string& 
 
     for(wireless_map::iterator wd = wireless_devices.begin(); wd != wireless_devices.end(); wd++)
     {
-        const int attempts = lightspeedDetectionAttempts(wd->second, link_up, watcher_notifications != nullptr);
+        const int attempts = lightspeedDetectionAttempts(wd->second, link_up, events || watcher_notifications);
         slot_list.emplace_back(wd->second, CreateLogitechLightspeedDeviceWithAttempts(path, device_usages, wd->second, dev_pid, true, logitech_mutex, attempts));
     }
 
@@ -1496,7 +1512,7 @@ void DetectLogitechLightspeedReceiver(hid_device_info* info, const std::string& 
     {
         LOG_INFO("[Lightspeed watcher] No devices enumerated on receiver %04X; waiting for connections", dev_pid);
     }
-    const bool watching = StartLogitechLightspeedWatcher(path, device_usages, dev_pid, logitech_mutex, slot_list, link_up, watcher_notifications, short_report_path, settings);
+    const bool watching = StartLogitechLightspeedWatcher(path, device_usages, dev_pid, logitech_mutex, slot_list, link_up, watcher_notifications, std::move(events), short_report_path, settings);
 
     /*-------------------------------------------------*\
     | A missing receiver is recovered once a rescan     |

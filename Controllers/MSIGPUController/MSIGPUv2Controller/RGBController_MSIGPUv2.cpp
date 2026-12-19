@@ -9,6 +9,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include "DeviceTiming.h"
 #include <array>
 #include "RGBController_MSIGPUv2.h"
 
@@ -27,6 +28,7 @@ static const unsigned char speed_values[3]      = { 0x04, 0x02, 0x01 };
 
 RGBController_MSIGPUv2::RGBController_MSIGPUv2(MSIGPUv2Controller * controller_ptr, int msi_gpu_id)
 {
+    DeviceTiming::AllowScoped(typeid(RGBController_MSIGPUv2));
     controller                      = controller_ptr;
 
     name                            = controller->GetDeviceName();
@@ -352,6 +354,7 @@ void RGBController_MSIGPUv2::ResizeZone(int /*zone*/, int /*new_size*/)
 
 void RGBController_MSIGPUv2::DeviceUpdateAll(const mode& current_mode)
 {
+    DeviceTiming::Activity timing;
     switch(current_mode.value)
     {
         case MSI_GPU_V2_MODE_RAINBOW:
@@ -461,17 +464,20 @@ void RGBController_MSIGPUv2::DeviceUpdateAll(const mode& current_mode)
 
 void RGBController_MSIGPUv2::DeviceUpdateLEDs()
 {
+    DeviceTiming::Activity timing;
     DeviceUpdateAll(modes[active_mode]);
 }
 
 void RGBController_MSIGPUv2::UpdateZoneLEDs(int /*zone*/)
 {
+    DeviceTiming::Activity timing;
     DeviceUpdateAll(modes[active_mode]);
 }
 
 
 void RGBController_MSIGPUv2::UpdateSingleLED(int /*led*/)
 {
+    DeviceTiming::Activity timing;
     /*---------------------------------------------------------*\
     | This device does not support updating single LEDs         |
     \*---------------------------------------------------------*/
@@ -479,10 +485,12 @@ void RGBController_MSIGPUv2::UpdateSingleLED(int /*led*/)
 
 void RGBController_MSIGPUv2::DeviceUpdateMode()
 {
+    DeviceTiming::Activity timing;
     DeviceUpdateAll(modes[active_mode]);
 }
 
 void RGBController_MSIGPUv2::DeviceSaveMode()
 {
+    DeviceTiming::Activity timing;
     controller->Save();
 }

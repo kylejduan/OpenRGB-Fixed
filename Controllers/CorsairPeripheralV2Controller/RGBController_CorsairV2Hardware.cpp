@@ -10,6 +10,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include "DeviceTiming.h"
 #include "LogManager.h"
 #include "RGBController_CorsairV2Hardware.h"
 #include <condition_variable>
@@ -48,6 +49,7 @@ RGBController_CorsairV2HW::RGBController_CorsairV2HW(CorsairPeripheralV2Controll
 RGBController_CorsairV2HW::RGBController_CorsairV2HW(CorsairPeripheralV2Controller *controller_ptr,
                                                   std::chrono::milliseconds poll, std::chrono::milliseconds refresh)
 {
+    DeviceTiming::AllowScoped(typeid(RGBController_CorsairV2HW));
     if(poll.count() <= 0 || refresh.count() <= 0) { throw std::invalid_argument("Keepalive intervals must be positive"); }
     controller                          = controller_ptr;
     const corsair_v2_device* corsair    = controller->GetDeviceData();
@@ -283,6 +285,7 @@ void RGBController_CorsairV2HW::DeviceUpdateLEDs()
 
 void RGBController_CorsairV2HW::SendLEDs()
 {
+    DeviceTiming::Activity timing;
     last_update_time = std::chrono::steady_clock::now();
 
     controller->SetLedsDirect(buffer_map);

@@ -58,6 +58,11 @@ void LogitechLightspeedReceiverWatcher::SetSharedReadLock(std::shared_ptr<std::m
     shared_reads = std::move(lock);
 }
 
+void LogitechLightspeedReceiverWatcher::SetEventSource(std::unique_ptr<LightspeedNotificationSource> source)
+{
+    event_source = std::move(source);
+}
+
 bool LogitechLightspeedReceiverWatcher::LinkTrusted() const
 {
     return(!shared_reads);
@@ -112,6 +117,10 @@ void LogitechLightspeedReceiverWatcher::Start()
 void LogitechLightspeedReceiverWatcher::Stop()
 {
     stop_requested = true;
+    if(event_source)
+    {
+        event_source->Interrupt();
+    }
     if(worker.joinable())
     {
         worker.join();
@@ -130,12 +139,17 @@ bool LogitechLightspeedReceiverWatcher::StopRequested() const
 
 void LogitechLightspeedReceiverWatcher::Run()
 {
-    LOG_INFO("[Lightspeed watcher] Watching %u receiver slot(s)%s", static_cast<unsigned int>(slots.size()), LinkTrusted() ? "" : " on the shared command handle");
+    LOG_INFO("[Lightspeed watcher] Watching %u receiver slot(s)%s", static_cast<unsigned int>(slots.size()),
+             event_source ? " with Windows events" : (LinkTrusted() ? "" : " on the shared command handle"));
     unsigned char   report[64];
 
     while(!stop_requested.load())
     {
         const int size = ReadNotification(report, sizeof(report));
+        if(stop_requested.load())
+        {
+            break;
+        }
         if(size < 0)
         {
             if(++failed_reads == 1)
@@ -190,11 +204,53 @@ void LogitechLightspeedReceiverWatcher::Run()
             Service(entry.first, entry.second, clock::now());
         }
     }
+    if(event_source)
+    {
+        event_source->Finish();
+    }
     LOG_INFO("[Lightspeed watcher] Stopped");
+}
+
+int LogitechLightspeedReceiverWatcher::NextWait(clock::time_point now) const
+{
+    auto next = now + std::chrono::seconds(30);
+    for(const auto& entry : slots)
+    {
+        const Slot& slot = entry.second;
+        if(!slot.linked || (slot.registered && !slot.monitored))
+        {
+            continue;
+        }
+        if(!slot.due.empty())
+        {
+            next = std::min(next, slot.due.front());
+        }
+        if(slot.registered)
+        {
+            next = std::min(next, slot.next_poll);
+            if(timing.repaint.count() > 0)
+            {
+                auto repaint = std::max(slot.next_repaint, slot.quiet_until);
+                if(slot.lost_episodes > 0)
+                {
+                    repaint = std::max(repaint, slot.last_loss + timing.contention_reset);
+                }
+                next = std::min(next, repaint);
+            }
+        }
+    }
+    return next <= now ? 0 : static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(next - now).count());
 }
 
 int LogitechLightspeedReceiverWatcher::ReadNotification(unsigned char* report, int size)
 {
+    if(event_source)
+    {
+        // A failed read already incurred the normal backoff. Do not
+        // postpone subsequent failure or recovery checks for a full poll.
+        const int timeout = failed_reads ? static_cast<int>(timing.read_timeout.count()) : NextWait(clock::now());
+        return event_source->Read(report, size, timeout);
+    }
     if(LinkTrusted())
     {
         return(hid_read_timeout(notifications.get(), report, size, static_cast<int>(timing.read_timeout.count())));

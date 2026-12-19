@@ -18,6 +18,7 @@
 #include <QApplication>
 
 #include "cli.h"
+#include "DeviceTiming.h"
 #include "startup.h"
 #include "LogManager.h"
 #include "NetworkServer.h"
@@ -453,56 +454,6 @@ int main(int argc, char* argv[])
 }
 
 /*---------------------------------------------------------*\
-| InitializeTimerResolutionThreadFunction (Win32)           |
-|                                                           |
-|   On Windows, the default timer resolution is 15.6ms.     |
-|   For higher accuracy delays, the timer resolution should |
-|   be set to a shorter interval.  The shortest interval    |
-|   that can be set is 0.5ms.                               |
-\*---------------------------------------------------------*/
-void InitializeTimerResolutionThreadFunction()
-{
-    /*-----------------------------------------------------*\
-    | NtSetTimerResolution function pointer type            |
-    \*-----------------------------------------------------*/
-    typedef unsigned int NTSTATUS;
-    typedef NTSTATUS (*NTSETTIMERRESOLUTION)(ULONG DesiredResolution, BOOLEAN SetResolution, PULONG CurrentResolution);
-
-    /*-----------------------------------------------------*\
-    | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION = 4, |
-    | isn't defined in Win10 headers                        |
-    \*-----------------------------------------------------*/
-    PROCESS_POWER_THROTTLING_STATE PowerThrottlingState { PROCESS_POWER_THROTTLING_CURRENT_VERSION, 4, 0 };
-
-    ULONG                CurrentResolution;
-    HMODULE              NtDllHandle;
-    NTSETTIMERRESOLUTION NtSetTimerResolution;
-
-    /*-----------------------------------------------------*\
-    | Load ntdll.dll and get pointer to NtSetTimerResolution|
-    \*-----------------------------------------------------*/
-    NtDllHandle             = LoadLibrary("ntdll.dll");
-    NtSetTimerResolution    = (NTSETTIMERRESOLUTION)GetProcAddress(NtDllHandle, "NtSetTimerResolution");
-
-    /*-----------------------------------------------------*\
-    | Windows 11 requires                                   |
-    | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION      |
-    \*-----------------------------------------------------*/
-    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &PowerThrottlingState, sizeof(PowerThrottlingState));
-
-    /*-----------------------------------------------------*\
-    | Call NtSetTimerResolution to set timer resolution to  |
-    | 0.5ms every 500ms                                     |
-    \*-----------------------------------------------------*/
-    while(1)
-    {
-        NtSetTimerResolution(5000, TRUE, &CurrentResolution);
-
-        std::this_thread::sleep_for(500ms);
-    }
-}
-
-/*---------------------------------------------------------*\
 | WaitWhileServerOnline                                     |
 |                                                           |
 |   Wait while NetworkServer is online and return only when |
@@ -565,12 +516,8 @@ static int common_main(int argc, char* argv[])
         ret_flags = cli_pre_detection(argc, argv);
     }
 
-    /*-----------------------------------------------------*\
-    | Start timer resolution correction thread              |
-    \*-----------------------------------------------------*/
-    std::thread * InitializeTimerResolutionThread;
-    InitializeTimerResolutionThread = new std::thread(InitializeTimerResolutionThreadFunction);
-    InitializeTimerResolutionThread->detach();
+    // Static storage also covers CLI paths that call std::exit.
+    static DeviceTiming::Session timing;
 
     /*-----------------------------------------------------*\
     | Initialize ResourceManager                            |

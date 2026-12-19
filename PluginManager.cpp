@@ -16,6 +16,7 @@
 
 #ifdef _WIN32
 #include <Windows.h>
+#include "DeviceTiming.h"
 #endif
 
 PluginManager::PluginManager()
@@ -179,6 +180,9 @@ void PluginManager::AddPlugin(const filesystem::path& path, bool is_system)
         /*-----------------------------------------------------------------*\
         | Create a QPluginLoader and load the plugin                        |
         \*-----------------------------------------------------------------*/
+#ifdef _WIN32
+        DeviceTiming::Activity plugin_probe;
+#endif
         std::string     path_string = path.generic_u8string();
         QPluginLoader*  loader      = new QPluginLoader(QString::fromStdString(path_string));
         QObject*        instance    = loader->instance();
@@ -415,6 +419,11 @@ void PluginManager::LoadPlugin(OpenRGBPluginEntry* plugin_entry)
     {
         return;
     }
+
+#ifdef _WIN32
+    // Plugins can perform timed I/O outside OpenRGB's device workers.
+    DeviceTiming::RequireContinuous();
+#endif
 
     /*---------------------------------------------------------------------*\
     | If the selected plugin is in the list but not loaded, load it         |

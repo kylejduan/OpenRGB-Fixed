@@ -10,6 +10,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include "DeviceTiming.h"
 #include "RGBController_MSIMysticLight761.h"
 #include "LogManager.h"
 
@@ -49,6 +50,7 @@ RGBController_MSIMysticLight761::RGBController_MSIMysticLight761
     MSIMysticLight761Controller* controller_ptr
     )
 {
+    DeviceTiming::AllowScoped(typeid(RGBController_MSIMysticLight761));
     controller  = controller_ptr;
 
     name        = controller->GetDeviceName();
@@ -234,6 +236,7 @@ void RGBController_MSIMysticLight761::ResizeZone
     int new_size
     )
 {
+    DeviceTiming::Activity timing;
     if((std::size_t)zone >= zones.size())
     {
         return;
@@ -254,6 +257,7 @@ void RGBController_MSIMysticLight761::ResizeZone
 
 void RGBController_MSIMysticLight761::DeviceUpdateLEDs()
 {
+    DeviceTiming::Activity timing;
     for(std::size_t zone_idx = 0; zone_idx < zones.size(); ++zone_idx)
     {
         for(int led_idx = zones[zone_idx].leds_count - 1; led_idx >= 0; led_idx--)
@@ -266,6 +270,7 @@ void RGBController_MSIMysticLight761::DeviceUpdateLEDs()
 
 void RGBController_MSIMysticLight761::UpdateZoneLEDs(int zone)
 {
+    DeviceTiming::Activity timing;
     for(int led_idx = zones[zone].leds_count - 1; led_idx >= 0; led_idx--)
     {
         UpdateLed(zone, led_idx);
@@ -278,6 +283,7 @@ void RGBController_MSIMysticLight761::UpdateSingleLED
         int led
         )
 {
+    DeviceTiming::Activity timing;
     int zone_index = IndexOfZoneForType((MSI_ZONE)leds[led].value);
 
     if(zone_index == -1)
@@ -293,6 +299,7 @@ void RGBController_MSIMysticLight761::UpdateSingleLED
 
 void RGBController_MSIMysticLight761::DeviceUpdateMode()
 {
+    DeviceTiming::Activity timing;
     if(modes[active_mode].value == MSI_MODE_DIRECT_DUMMY)
     {
         controller->SetDirectMode(true);
@@ -306,6 +313,7 @@ void RGBController_MSIMysticLight761::DeviceUpdateMode()
 
 void RGBController_MSIMysticLight761::DeviceSaveMode()
 {
+    DeviceTiming::Activity timing;
     controller->Update(true);
 }
 

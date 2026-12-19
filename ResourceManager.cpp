@@ -21,6 +21,7 @@
 #include <hidapi.h>
 #include "cli.h"
 #include "HIDDetection.h"
+#include "DeviceTiming.h"
 #include "USBDetection.h"
 #include "pci_ids/pci_ids.h"
 #include "ResourceManager.h"
@@ -257,6 +258,9 @@ std::vector<i2c_smbus_interface*> & ResourceManager::GetI2CBusses()
 
 void ResourceManager::RegisterRGBController(RGBController *rgb_controller)
 {
+#ifdef _WIN32
+    DeviceTiming::Registered(typeid(*rgb_controller));
+#endif
     /*-----------------------------------------------------*\
     | Mark this controller as locally owned                 |
     \*-----------------------------------------------------*/
@@ -1082,6 +1086,7 @@ void ResourceManager::DisableDetection()
 
 void ResourceManager::DetectDevicesCoroutine()
 {
+    DeviceTiming::Activity detection_timing;
     std::unique_lock<std::mutex> detection_lock(DetectDeviceMutex);
     try
     {
@@ -1681,6 +1686,13 @@ void ResourceManager::DetectDevicesCoroutine()
         detection_percent = (unsigned int)(percent * 100.0f);
     }
 
+#ifdef _WIN32
+    if(usb_detection.Attempted())
+    {
+        LOG_DEBUG("[ResourceManager] USB inventory: %s (%u devices)",
+                  usb_detection.Complete() ? "shared" : "individual scans", static_cast<unsigned int>(usb_detection.Count()));
+    }
+#endif
     RestoreProfileAfterRescan();
 
     /*-----------------------------------------------------*\

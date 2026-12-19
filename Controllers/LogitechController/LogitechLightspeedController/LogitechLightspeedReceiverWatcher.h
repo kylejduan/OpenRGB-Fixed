@@ -74,6 +74,17 @@ struct LightspeedWatcherTiming
     int                                     read_failures{3};
 };
 
+// A dedicated reader can wait for either a report or the next slot check.
+// Only Interrupt runs outside the worker once it has started.
+class LightspeedNotificationSource
+{
+public:
+    virtual ~LightspeedNotificationSource() = default;
+    virtual int Read(unsigned char* report, int size, int timeout_ms) = 0;
+    virtual void Interrupt() = 0;
+    virtual void Finish() = 0;
+};
+
 class LogitechLightspeedReceiverWatcher : public BackgroundWorker
 {
 public:
@@ -85,6 +96,7 @@ public:
     // Configuration: call before Start().
     void SetCreateHook(CreateHook hook);
     void SetReceiverHooks(LightspeedReceiverHooks hooks);
+    void SetEventSource(std::unique_ptr<LightspeedNotificationSource> source);
     /*-----------------------------------------------------------------*\
     | Notifications arrive on the command handle, which device queries  |
     | also read. Reads are taken under this lock, and link reports may  |
@@ -121,6 +133,7 @@ private:
 
     void Run();
     int  ReadNotification(unsigned char* report, int size);
+    int  NextWait(clock::time_point now) const;
     bool LinkTrusted() const;
     void OnReport(const unsigned char* report, int size, clock::time_point now);
     void Service(uint8_t index, Slot& slot, clock::time_point now);
@@ -129,6 +142,7 @@ private:
     static void Schedule(Slot& slot, clock::time_point when);
 
     std::shared_ptr<hid_device>     notifications;
+    std::unique_ptr<LightspeedNotificationSource> event_source;
     std::shared_ptr<std::mutex>     shared_reads;
     LightspeedWatcherTiming         timing;
     CreateHook                      create;

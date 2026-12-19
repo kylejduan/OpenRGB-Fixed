@@ -26,7 +26,7 @@ greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 #-----------------------------------------------------------------------------------------------#
 MAJOR       = 0
 MINOR       = 9
-SUFFIX      = 1.0rc3.1-fixed.13
+SUFFIX      = 1.0rc3.1-fixed.14
 
 GIT_SOURCE_DIR = $$shell_quote($$shell_path($$PWD))
 SHORTHASH   = $$system(git -C $$GIT_SOURCE_DIR rev-parse --short=7 HEAD)
@@ -180,6 +180,7 @@ HEADERS +=                                                                      
     ProfileManager.h                                                                            \
     BackgroundWorker.h                                                                          \
     HIDDetection.h                                                                              \
+    DeviceTiming.h                                                                              \
     USBDetection.h                                                                              \
     ResourceManager.h                                                                           \
     ResourceManagerInterface.h                                                                  \
@@ -329,6 +330,7 @@ TRANSLATIONS +=                                                                 
 # Windows-specific Configuration                                                                #
 #-----------------------------------------------------------------------------------------------#
 win32:QMAKE_CXXFLAGS += /utf-8
+win32:LIBS += -lhid -lwinmm
 win32:INCLUDEPATH +=                                                                            \
     dependencies/display-library/include                                                        \
     dependencies/hidapi-win/include                                                             \
@@ -352,6 +354,7 @@ win32:SOURCES +=                                                                
     wmi/wmi.cpp                                                                                 \
     AutoStart/AutoStart-Windows.cpp                                                             \
     startup/main_Windows.cpp                                                                    \
+    startup/DeviceTiming_Windows.cpp                                                            \
 
 win32:HEADERS += $$CONTROLLER_H_WINDOWS
 

@@ -5,6 +5,32 @@ OpenRGB Fixed is an independent fork of upstream OpenRGB
 Original source: <https://github.com/CalcProgrammer1/OpenRGB/tree/5e81e26fcc65d3dacfb76b0a30ec0142ec7bb131>.
 The upstream project is maintained at <https://gitlab.com/CalcProgrammer1/OpenRGB>.
 
+## Windows idle activity in fixed.14
+
+The Windows Lightspeed watcher opens a separate read-only handle for
+seven-byte short reports. It waits for the earliest of a notification,
+a stop request, a scheduled slot check or 30 seconds. A timeout leaves
+the read pending. The worker cancels any outstanding read and waits for
+completion before releasing its buffer. The existing HIDAPI and shared
+command paths remain available when the dedicated reader cannot open.
+Device removal uses the same retry and recovery logic as the HIDAPI path.
+
+OpenRGB used to request a 0.5 ms timer interval every 500 ms for the
+entire session. It now requests precision during hardware discovery and
+timed device operations and releases it after two quiet seconds, checked
+every 500 ms. A matching multimedia timer request protects against another
+component releasing its own request. The timer thread sleeps until needed.
+
+This behavior applies when all local controllers use the scoped timing
+code. The initial set covers Kingston Fury DRAM, MSI GPU v2, Mystic Light
+185 and 761, Corsair V2 hardware mode and Logitech Lightspeed. Loading
+a plugin or registering any other local controller keeps continuous timing
+for the rest of the session. No settings or profile changes are required.
+
+The Windows tests cover overlapping timer requests and idle release, as
+well as a real overlapped pipe read across timeouts, disconnect and stop.
+The portable receiver tests also run with an interruptible event source.
+
 ## Hardware discovery in fixed.13
 
 On Windows, the normal scan starts a single HID enumeration while the

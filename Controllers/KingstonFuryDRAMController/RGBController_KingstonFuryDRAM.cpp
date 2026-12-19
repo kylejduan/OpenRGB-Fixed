@@ -10,6 +10,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include "DeviceTiming.h"
 #include "RGBController_KingstonFuryDRAM.h"
 #include "KingstonFuryDRAMController.h"
 #include "LogManager.h"
@@ -42,6 +43,7 @@ const RGBColor default_colors[] =
 
 RGBController_KingstonFuryDRAM::RGBController_KingstonFuryDRAM(KingstonFuryDRAMController* controller_ptr)
 {
+    DeviceTiming::AllowScoped(typeid(RGBController_KingstonFuryDRAM));
     controller              = controller_ptr;
 
     name                    = controller->GetDeviceName();
@@ -447,6 +449,7 @@ unsigned char RGBController_KingstonFuryDRAM::GetRealModeValue()
 
 void RGBController_KingstonFuryDRAM::DeviceUpdateLEDs()
 {
+    DeviceTiming::Activity timing;
     controller->SendBegin();
     controller->SetMode(GetRealModeValue());
 
@@ -710,6 +713,7 @@ void RGBController_KingstonFuryDRAM::UpdateSingleLED(int /*led*/)
 
 void RGBController_KingstonFuryDRAM::DeviceUpdateMode()
 {
+    DeviceTiming::Activity timing;
     LOG_DEBUG("[%s] device update mode",
               FURY_CONTROLLER_NAME);
     // Preamble only necessary when changing modes.

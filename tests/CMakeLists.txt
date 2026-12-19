@@ -10,6 +10,14 @@ if(OPENRGB_FIXED_SANITIZERS AND OPENRGB_FIXED_TSAN)
 endif()
 get_filename_component(OPENRGB_SOURCE "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
+if(WIN32)
+    add_executable(windows_device_timing windows_device_timing.cpp)
+    list(APPEND windows_tests windows_device_timing)
+    add_executable(windows_notifications windows_notifications.cpp
+        "${OPENRGB_SOURCE}/Controllers/LogitechController/LogitechLightspeedController/LightspeedNotifications_Windows.cpp")
+    target_link_libraries(windows_notifications PRIVATE hid)
+    list(APPEND windows_tests windows_notifications)
+endif()
 add_executable(device_enumeration device_enumeration.cpp)
 if(WIN32)
     target_include_directories(device_enumeration PRIVATE "${OPENRGB_SOURCE}/dependencies/libusb-1.0.27/include")
@@ -96,7 +104,7 @@ add_executable(logitech_lighting_control
     logitech_lighting_control.cpp
     "${OPENRGB_SOURCE}/Controllers/LogitechController/LogitechProtocolCommon.cpp")
 
-foreach(test_target IN ITEMS device_enumeration spd_detection network_client logitech_receiver_lifetime device_worker_lifetime device_worker_notifications corsair_v2_keepalive corsair_v2_drain corsair_v2_packet corsair_v2_endpoint log_manager logitech_lighting_control background_worker logitech_receiver_watcher logitech_receiver_enumeration logitech_connection_query logitech_lightspeed_modes)
+foreach(test_target IN ITEMS ${windows_tests} device_enumeration spd_detection network_client logitech_receiver_lifetime device_worker_lifetime device_worker_notifications corsair_v2_keepalive corsair_v2_drain corsair_v2_packet corsair_v2_endpoint log_manager logitech_lighting_control background_worker logitech_receiver_watcher logitech_receiver_enumeration logitech_connection_query logitech_lightspeed_modes)
     target_compile_features(${test_target} PRIVATE cxx_std_17)
     target_include_directories(${test_target} PRIVATE
         "${OPENRGB_SOURCE}"
@@ -109,6 +117,10 @@ foreach(test_target IN ITEMS device_enumeration spd_detection network_client log
         "${OPENRGB_SOURCE}/dependencies/json")
     target_compile_definitions(${test_target} PRIVATE HID_API_NO_EXPORT_DEFINE)
     target_link_libraries(${test_target} PRIVATE Threads::Threads)
+    if(WIN32 AND test_target MATCHES "^(windows_device_timing|logitech_lightspeed_modes|corsair_v2_keepalive)$")
+        target_sources(${test_target} PRIVATE "${OPENRGB_SOURCE}/startup/DeviceTiming_Windows.cpp")
+        target_link_libraries(${test_target} PRIVATE winmm)
+    endif()
     if(MSVC)
         target_compile_options(${test_target} PRIVATE /UNDEBUG)
     else()
@@ -171,6 +183,10 @@ endforeach()
 foreach(watcher_case IN ITEMS late_create create_retry create_retry_forever create_retry_link_down receiver_lost receiver_recovers contention contention_repaint repaint_keeps_poll shared_reads shared_link_down pending_linked unknown_slot asleep malformed link_reapply power_return periodic_repaint no_periodic_for_effect no_repaint_in_power_save poll_reapply quiet backoff backoff_long_poll unsupported link_down stop)
     add_test(NAME logitech_watcher_${watcher_case} COMMAND logitech_receiver_watcher ${watcher_case})
     set_tests_properties(logitech_watcher_${watcher_case} PROPERTIES TIMEOUT 20)
+    if(NOT watcher_case MATCHES "^shared_")
+        add_test(NAME logitech_events_${watcher_case} COMMAND logitech_receiver_watcher ${watcher_case} events)
+        set_tests_properties(logitech_events_${watcher_case} PROPERTIES TIMEOUT 20)
+    endif()
 endforeach()
 
 foreach(enumeration_case IN ITEMS normal boot_order asleep stale_reply enable_notifications)

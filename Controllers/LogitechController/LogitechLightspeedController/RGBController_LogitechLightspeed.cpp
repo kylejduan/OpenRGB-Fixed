@@ -9,6 +9,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include "DeviceTiming.h"
 #include "RGBController_LogitechLightspeed.h"
 
 /**------------------------------------------------------------------*\
@@ -25,6 +26,7 @@
 
 RGBController_LogitechLightspeed::RGBController_LogitechLightspeed(LogitechLightspeedController* controller_ptr)
 {
+    DeviceTiming::AllowScoped(typeid(RGBController_LogitechLightspeed));
     controller                      = controller_ptr;
     bool connected                  = controller->lightspeed->connected();
 
@@ -218,6 +220,7 @@ void RGBController_LogitechLightspeed::ResizeZone(int /*zone*/, int /*new_size*/
 
 void RGBController_LogitechLightspeed::DeviceUpdateLEDs()
 {
+    DeviceTiming::Activity timing;
     for(std::vector<led>::iterator led_index = leds.begin(); led_index != leds.end(); led_index++)
     {
         UpdateZoneLEDs(led_index->value);
@@ -226,6 +229,7 @@ void RGBController_LogitechLightspeed::DeviceUpdateLEDs()
 
 void RGBController_LogitechLightspeed::UpdateZoneLEDs(int zone)
 {
+    DeviceTiming::Activity timing;
     unsigned char red       = RGBGetRValue(colors[zone]);
     unsigned char grn       = RGBGetGValue(colors[zone]);
     unsigned char blu       = RGBGetBValue(colors[zone]);
@@ -240,6 +244,7 @@ void RGBController_LogitechLightspeed::UpdateSingleLED(int led)
 
 void RGBController_LogitechLightspeed::DeviceUpdateMode()
 {
+    DeviceTiming::Activity timing;
     /*---------------------------------------------------------*\
     | If direct mode is true, then sent the packet to put the   |
     | mouse in direct mode.  This code will only be called when |
@@ -252,11 +257,13 @@ void RGBController_LogitechLightspeed::DeviceUpdateMode()
 
 int RGBController_LogitechLightspeed::ReadLightingControl(int deadline_ms)
 {
+    DeviceTiming::Activity timing;
     return(controller->lightspeed->readSoftwareControl(deadline_ms));
 }
 
 int RGBController_LogitechLightspeed::ReadLightingPower(int deadline_ms)
 {
+    DeviceTiming::Activity timing;
     return(controller->lightspeed->readRgbPowerMode(deadline_ms));
 }
 

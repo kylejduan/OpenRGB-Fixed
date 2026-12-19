@@ -112,9 +112,24 @@ static LightspeedWatcherTiming fast()
     return t;
 }
 
+struct TestEvents : LightspeedNotificationSource
+{
+    explicit TestEvents(hid_device_& receiver) : receiver(receiver) {}
+    int Read(unsigned char* data, int length, int timeout) override
+    {
+        ++reads;
+        return hid_read_timeout(&receiver, data, length, timeout);
+    }
+    void Interrupt() override { push(receiver, {}); }
+    void Finish() override { finished = true; }
+    hid_device_& receiver;
+    std::atomic<int> reads{0};
+    bool finished = false;
+};
+
 int main(int argc, char** argv)
 {
-    assert(argc == 2);
+    assert(argc == 2 || (argc == 3 && std::string(argv[2]) == "events"));
     const std::string test = argv[1];
     hid_device_ receiver;
     std::shared_ptr<hid_device> handle(&receiver, hid_close);
@@ -149,6 +164,13 @@ int main(int argc, char** argv)
     if(test == "link_reapply"){ mouse.script = {3}; }
 
     LogitechLightspeedReceiverWatcher watcher(handle, timing);
+    TestEvents* source = nullptr;
+    if(argc == 3)
+    {
+        auto events = std::make_unique<TestEvents>(receiver);
+        source = events.get();
+        watcher.SetEventSource(std::move(events));
+    }
     std::atomic<int> created_slot{0};
     watcher.SetCreateHook([&](uint8_t slot) -> std::optional<LightspeedSlotHooks> {
         created_slot = slot;
@@ -369,7 +391,9 @@ int main(int argc, char** argv)
     }
     else if(test == "stop")
     {
+        if(source) assert(eventually([&] { return receiver.last_timeout == 30000; }));
         std::this_thread::sleep_for(20ms);
+        if(source) assert(source->reads == 1);
     }
     else { assert(false && "Unknown test case"); }
 
@@ -378,5 +402,6 @@ int main(int argc, char** argv)
     assert(std::chrono::steady_clock::now() - stopping < 600ms && "Stop must not wait for idle polls");
     watcher.Stop();
     assert(stops == 1 && "Report the stop once");
+    if(source) assert(source->finished);
     std::printf("PASS: Lightspeed watcher %s\n", test.c_str());
 }
