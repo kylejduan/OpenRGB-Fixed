@@ -11,6 +11,7 @@
 #include <vector>
 #include <libusb.h>
 #include "Detector.h"
+#include "USBDetection.h"
 #include "ResourceManager.h"
 
 /*-----------------------------------------------------*\
@@ -72,6 +73,12 @@
 
 void DetectLianLiUniHub()
 {
+#ifdef _WIN32
+    if(!USBDetection::MayHave(ENE_USB_VID, UNI_HUB_PID))
+    {
+        return;
+    }
+#endif
     libusb_device** devices = nullptr;
 
     ssize_t ret;
@@ -118,6 +125,12 @@ void DetectLianLiUniHub()
 
 void DetectLianLiUniHub_AL10()
 {
+#ifdef _WIN32
+    if(!USBDetection::MayHave(ENE_USB_VID, UNI_HUB_AL_PID))
+    {
+        return;
+    }
+#endif
     libusb_device** devices = nullptr;
 
     ssize_t ret;
@@ -266,6 +279,12 @@ void DetectLianLiGAIITrinity(hid_device_info* info, const std::string& /*name*/)
 
 void DetectLianLiUniversalScreen()
 {
+#ifdef _WIN32
+    if(!USBDetection::MayHave(NUVOTON_USB_VID, UNIVERSAL_SCREEN_LED_PID))
+    {
+        return;
+    }
+#endif
     libusb_init(NULL);
 
     #ifdef _WIN32

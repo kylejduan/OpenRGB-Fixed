@@ -18,6 +18,7 @@
 #include "LogManager.h"
 #include "LogitechProtocolCommon.h"
 #include "LogitechLightspeedReceiverWatcher.h"
+#include "HIDDetection.h"
 #include "ProfileManager.h"
 #include "SettingsManager.h"
 #include "LogitechG203LController.h"
@@ -1168,8 +1169,30 @@ usages BundleLogitechUsages(hid_device_info* info, std::string* short_report_pat
     \*-----------------------------------------------------------------*/
     usages temp_usages;
 
-    hid_device_info* enumeration = hid_enumerate(info->vendor_id, info->product_id);
-    hid_device_info* temp_info   = enumeration;
+#ifdef _WIN32
+    // Trust only a complete, unambiguous pair from this scan. Multiple
+    // receivers, extra usages and devices still arriving need a fresh list.
+    const hid_device_info* long_report = ScopedHIDList::OnlySibling(info);
+    if(long_report && info->usage == 1 && long_report->usage == 2 &&
+       long_report->usage_page == info->usage_page && info->path && long_report->path)
+    {
+        std::unique_ptr<hid_device, decltype(&hid_close)> short_dev(hid_open_path(info->path), hid_close);
+        std::unique_ptr<hid_device, decltype(&hid_close)> long_dev(hid_open_path(long_report->path), hid_close);
+        if(short_dev && long_dev)
+        {
+            temp_usages.emplace(1, std::move(short_dev));
+            temp_usages.emplace(2, std::move(long_dev));
+            if(short_report_path)
+            {
+                *short_report_path = info->path;
+            }
+            return temp_usages;
+        }
+    }
+#endif
+
+    HIDDeviceList enumeration(hid_enumerate(info->vendor_id, info->product_id), hid_free_enumeration);
+    hid_device_info* temp_info = enumeration.get();
     while(temp_info)
     {
         /*-----------------------------------------------------------------*\
@@ -1202,7 +1225,6 @@ usages BundleLogitechUsages(hid_device_info* info, std::string* short_report_pat
         temp_info = temp_info->next;
     }
 
-    hid_free_enumeration(enumeration);
     return temp_usages;
 }
 

@@ -23,14 +23,7 @@ SPDWrapper::SPDWrapper(const SPDWrapper &wrapper)
     | This saves a significant amount of time over reading  |
     | the JEDEC ID each time it is accessed                 |
     \*-----------------------------------------------------*/
-    if(accessor == nullptr)
-    {
-        jedec_id_val = 0x0000;
-    }
-    else
-    {
-        jedec_id_val = accessor->jedec_id();
-    }
+    jedec_id_val = wrapper.jedec_id_val;
 }
 
 SPDWrapper::SPDWrapper(const SPDDetector &detector)

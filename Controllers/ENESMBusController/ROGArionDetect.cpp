@@ -7,6 +7,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include <memory>
 #include "Detector.h"
 #include "ENESMBusController.h"
 #include "ENESMBusInterface_ROGArion.h"
@@ -23,9 +24,9 @@
 
 void DetectROGArionControllers()
 {
-    scsi_device_info * info = scsi_enumerate(NULL, NULL);
+    std::unique_ptr<scsi_device_info, decltype(&scsi_free_enumeration)> devices(scsi_enumerate(NULL, NULL), scsi_free_enumeration);
 
-    while(info)
+    for(scsi_device_info* info = devices.get(); info; info = info->next)
     {
         if(strncmp(info->vendor, "ROG", 3) == 0 && strncmp(info->product, "ESD-S1C", 7) == 0)
         {
@@ -40,10 +41,7 @@ void DetectROGArionControllers()
                 ResourceManager::get()->RegisterRGBController(rgb_controller);
             }
         }
-        info = info->next;
     }
-
-    scsi_free_enumeration(info);
 
 }   /* DetectROGArionControllers() */
 

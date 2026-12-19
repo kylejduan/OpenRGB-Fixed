@@ -20,6 +20,8 @@
 #include <string>
 #include <hidapi.h>
 #include "cli.h"
+#include "HIDDetection.h"
+#include "USBDetection.h"
 #include "pci_ids/pci_ids.h"
 #include "ResourceManager.h"
 #include "ProfileManager.h"
@@ -1086,10 +1088,8 @@ void ResourceManager::DetectDevicesCoroutine()
 
     hid_device_info*    current_hid_device;
     float               percent                     = 0.0f;
-    float               percent_denominator         = 0.0f;
     json                detector_settings;
     unsigned int        hid_device_count            = 0;
-    hid_device_info*    hid_devices                 = NULL;
     bool                hid_safe_mode               = false;
     unsigned int        initial_detection_delay_ms  = 0;
 
@@ -1144,29 +1144,21 @@ void ResourceManager::DetectDevicesCoroutine()
         detection_size_entry_used[size_idx] = false;
     }
 
-    /*-----------------------------------------------------*\
-    | Calculate the percentage denominator by adding the    |
-    | number of I2C and miscellaneous detectors and the     |
-    | number of enumerated HID devices                      |
-    |                                                       |
-    | Start by iterating through all HID devices in list to |
-    | get a total count                                     |
-    \*-----------------------------------------------------*/
+    HIDDetection hid_scan;
     if(!hid_safe_mode)
     {
-        hid_devices = hid_enumerate(0, 0);
+#ifdef _WIN32
+        hid_scan.Start(true);
+#else
+        hid_scan.Start(false);
+#endif
     }
 
-    current_hid_device = hid_devices;
-
-    while(current_hid_device)
-    {
-        hid_device_count++;
-
-        current_hid_device = current_hid_device->next;
-    }
-
-    percent_denominator = (float)(i2c_device_detectors.size() + i2c_dimm_device_detectors.size() + i2c_pci_device_detectors.size() + device_detectors.size()) + (float)hid_device_count;
+    // Reserve a share for HID before its device count is known. Report
+    // progress within each phase without waiting for enumeration here.
+    const float i2c_work = static_cast<float>(i2c_device_detectors.size() + i2c_dimm_device_detectors.size() + i2c_pci_device_detectors.size());
+    const float hid_work = hid_safe_mode ? 0.0f : (std::max)(1.0f, i2c_work);
+    const float percent_denominator = (std::max)(1.0f, i2c_work + hid_work + device_detectors.size());
 
     /*-----------------------------------------------------*\
     | Start at 0% detection progress                        |
@@ -1277,6 +1269,7 @@ void ResourceManager::DetectDevicesCoroutine()
         IF_DRAM_SMBUS(busses[bus]->pci_vendor, busses[bus]->pci_device)
         {
             std::vector<SPDWrapper> slots;
+            slots.reserve(8);
             SPDMemoryType dimm_type = SPD_RESERVED;
 
             for(uint8_t spd_addr = 0x50; spd_addr < 0x58; spd_addr++)
@@ -1284,11 +1277,10 @@ void ResourceManager::DetectDevicesCoroutine()
                 SPDDetector spd(busses[bus], spd_addr, dimm_type);
                 if(spd.is_valid())
                 {
-                    SPDWrapper accessor(spd);
+                    slots.emplace_back(spd);
                     dimm_type = spd.memory_type();
                     LOG_INFO("[ResourceManager] Detected occupied slot %d, bus %d, type %s", spd_addr - 0x50 + 1, bus, spd_memory_type_name[dimm_type]);
-                    LOG_DEBUG("[ResourceManager] Jedec ID: 0x%04x", accessor.jedec_id());
-                    slots.push_back(accessor);
+                    LOG_DEBUG("[ResourceManager] Jedec ID: 0x%04x", slots.back().jedec_id());
                 }
             }
 
@@ -1385,8 +1377,6 @@ void ResourceManager::DetectDevicesCoroutine()
     if (hid_safe_mode)
     LOG_INFO("|                  with safe mode                    |");
     LOG_INFO("------------------------------------------------------");
-    current_hid_device = hid_devices;
-
     if(hid_safe_mode)
     {
         /*-------------------------------------------------*\
@@ -1396,11 +1386,11 @@ void ResourceManager::DetectDevicesCoroutine()
         for(unsigned int hid_detector_idx = 0; hid_detector_idx < (unsigned int)hid_device_detectors.size() && detection_is_required.load(); hid_detector_idx++)
         {
             HIDDeviceDetectorBlock & detector = hid_device_detectors[hid_detector_idx];
-            hid_devices = hid_enumerate(detector.vid, detector.pid);
+            HIDDeviceList devices(hid_enumerate(detector.vid, detector.pid), hid_free_enumeration);
 
             LOG_VERBOSE("[ResourceManager] Trying to run detector for [%s] (for %04x:%04x)", detector.name.c_str(), detector.vid, detector.pid);
 
-            current_hid_device = hid_devices;
+            current_hid_device = devices.get();
 
             while(current_hid_device)
             {
@@ -1433,8 +1423,6 @@ void ResourceManager::DetectDevicesCoroutine()
 
                 current_hid_device = current_hid_device->next;
             }
-
-            hid_free_enumeration(hid_devices);
         }
     }
     else
@@ -1443,8 +1431,17 @@ void ResourceManager::DetectDevicesCoroutine()
         | Iterate through all devices in list and run       |
         | detectors                                         |
         \*-------------------------------------------------*/
-        hid_device_count = 0;
-
+        HIDDeviceList devices = hid_scan.Take();
+#ifdef _WIN32
+        const ScopedHIDList active_devices(devices.get());
+#endif
+        unsigned int total = 0;
+        for(const hid_device_info* device = devices.get(); device; device = device->next)
+        {
+            ++total;
+        }
+        LOG_DEBUG("[ResourceManager] Enumerated %u HID interfaces in %lld ms", total, hid_scan.Elapsed());
+        current_hid_device = devices.get();
         while(current_hid_device)
         {
             if(LogManager::get()->getLoglevel() >= LL_DEBUG)
@@ -1526,7 +1523,7 @@ void ResourceManager::DetectDevicesCoroutine()
             \*---------------------------------------------*/
             hid_device_count++;
 
-            percent = (i2c_device_detectors.size() + i2c_dimm_device_detectors.size() + i2c_pci_device_detectors.size() + hid_device_count) / percent_denominator;
+            percent = (i2c_work + hid_work * hid_device_count / total) / percent_denominator;
 
             detection_percent = (unsigned int)(percent * 100.0f);
 
@@ -1535,11 +1532,6 @@ void ResourceManager::DetectDevicesCoroutine()
             \*---------------------------------------------*/
             current_hid_device = current_hid_device->next;
         }
-
-        /*-------------------------------------------------*\
-        | Done using the device list, free it               |
-        \*-------------------------------------------------*/
-        hid_free_enumeration(hid_devices);
     }
 
     /*-----------------------------------------------------*\
@@ -1581,7 +1573,7 @@ void ResourceManager::DetectDevicesCoroutine()
             .hid_error                      = (hidapi_wrapper_error)                        dlsym(dyn_handle,"hid_error")
         };
 
-        hid_devices = wrapper.hid_enumerate(0, 0);
+        hid_device_info* hid_devices = wrapper.hid_enumerate(0, 0);
 
         current_hid_device = hid_devices;
 
@@ -1589,8 +1581,6 @@ void ResourceManager::DetectDevicesCoroutine()
         | Iterate through all devices in list and run       |
         | detectors                                         |
         \*-------------------------------------------------*/
-        hid_device_count = 0;
-
         while(current_hid_device)
         {
             if(LogManager::get()->getLoglevel() >= LL_DEBUG)
@@ -1636,15 +1626,6 @@ void ResourceManager::DetectDevicesCoroutine()
             }
 
             /*---------------------------------------------*\
-            | Update detection percent                      |
-            \*---------------------------------------------*/
-            hid_device_count++;
-
-            percent = (i2c_device_detectors.size() + i2c_dimm_device_detectors.size() + i2c_pci_device_detectors.size() + hid_device_count) / percent_denominator;
-
-            detection_percent = percent * 100.0f;
-
-            /*---------------------------------------------*\
             | Move on to the next HID device                |
             \*---------------------------------------------*/
             current_hid_device = current_hid_device->next;
@@ -1665,6 +1646,9 @@ void ResourceManager::DetectDevicesCoroutine()
     LOG_INFO("|              Detecting other devices               |");
     LOG_INFO("------------------------------------------------------");
 
+#ifdef _WIN32
+    USBDetection usb_detection;
+#endif
     for(unsigned int detector_idx = 0; detector_idx < (unsigned int)device_detectors.size() && detection_is_required.load(); detector_idx++)
     {
         detection_string = device_detector_strings[detector_idx].c_str();
@@ -1692,7 +1676,7 @@ void ResourceManager::DetectDevicesCoroutine()
         /*-------------------------------------------------*\
         | Update detection percent                          |
         \*-------------------------------------------------*/
-        percent = (i2c_device_detectors.size() + hid_device_count + detector_idx + 1.0f) / percent_denominator;
+        percent = (i2c_work + hid_work + detector_idx + 1.0f) / percent_denominator;
 
         detection_percent = (unsigned int)(percent * 100.0f);
     }

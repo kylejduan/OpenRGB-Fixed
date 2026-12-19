@@ -8,6 +8,7 @@
 \*---------------------------------------------------------*/
 
 #include "Detector.h"
+#include "USBDetection.h"
 #include "AMBXController.h"
 #include "RGBController.h"
 #include "RGBController_AMBX.h"
@@ -28,6 +29,12 @@
 
 void DetectAMBXControllers()
 {
+#ifdef _WIN32
+    if(!USBDetection::MayHave(AMBX_VID, AMBX_PID))
+    {
+        return;
+    }
+#endif
     libusb_context* ctx = NULL;
 
     if(libusb_init(&ctx) < 0)

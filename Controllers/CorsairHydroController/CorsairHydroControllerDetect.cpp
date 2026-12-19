@@ -11,6 +11,7 @@
 
 #include <libusb.h>
 #include "Detector.h"
+#include "USBDetection.h"
 #include "CorsairHydroController.h"
 #include "RGBController_CorsairHydro.h"
 
@@ -56,6 +57,13 @@ static const corsair_hydro_device device_list[] =
 
 void DetectCorsairHydroControllers()
 {
+#ifdef _WIN32
+    if(std::none_of(std::begin(device_list), std::end(device_list), [](const auto& device)
+       { return USBDetection::MayHave(device.usb_vid, device.usb_pid); }))
+    {
+        return;
+    }
+#endif
     libusb_init(NULL);
 
     #ifdef _WIN32

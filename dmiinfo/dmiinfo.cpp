@@ -26,9 +26,25 @@
 \******************************************************************************************/
 DMIInfo::DMIInfo()
 {
-    mainboard       = readWMIQuery("SELECT * FROM Win32_BaseBoard", "Product");
-    manufacturer    = readWMIQuery("SELECT * FROM Win32_BaseBoard", "Manufacturer");
-    product_name    = readWMIQuery("SELECT * FROM Win32_ComputerSystem", "Model");
+    // Board and system identity are stable for the life of the detection
+    // thread. Keep only the strings, and retry missing or failed queries.
+    static thread_local std::string board, vendor, model;
+    if(board.empty() || vendor.empty())
+    {
+        std::vector<QueryObj> rows;
+        if(Wmi().query("SELECT * FROM Win32_BaseBoard", rows) == S_OK && !rows.empty())
+        {
+            board  = rows.front()["Product"];
+            vendor = rows.front()["Manufacturer"];
+        }
+    }
+    if(model.empty())
+    {
+        model = readWMIQuery("SELECT * FROM Win32_ComputerSystem", "Model");
+    }
+    mainboard    = board;
+    manufacturer = vendor;
+    product_name = model;
 }
 
 std::string DMIInfo::readWMIQuery(std::string query, std::string key)

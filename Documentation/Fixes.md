@@ -5,6 +5,34 @@ OpenRGB Fixed is an independent fork of upstream OpenRGB
 Original source: <https://github.com/CalcProgrammer1/OpenRGB/tree/5e81e26fcc65d3dacfb76b0a30ec0142ec7bb131>.
 The upstream project is maintained at <https://gitlab.com/CalcProgrammer1/OpenRGB>.
 
+## Hardware discovery in fixed.13
+
+On Windows, the normal scan starts a single HID enumeration while the
+detection thread checks the I2C buses, memory and graphics cards. The worker
+finishes before HID drivers run. Registration order stays the same. Safe
+mode continues to query individual IDs. Other operating systems keep HID
+enumeration on the detection thread.
+
+The Windows Lightspeed driver reuses a complete pair of short and long
+report interfaces. It falls back to fresh enumeration for ambiguous pairs,
+missing interfaces or failed opens. Receiver return checks always use a
+fresh list. The first enabled libusb detector reads the USB IDs for the
+pass. A missing ID skips redundant scans only when every descriptor was
+read and UsbDk is unavailable. Detection keeps its original path on a
+match or any uncertainty.
+
+Windows caches successful board and system identity queries on the
+detection thread. MSI and Gigabyte check board support before probing
+Super I/O. DDR5 detection skips the sensor read when the first hub read
+already failed. Memory module copies keep the original JEDEC identifier.
+The ROG Arion and Seagate detectors release their full SCSI lists.
+
+The device enumeration and SPD tests exercise scan lifetime, interface
+matching, USB fallback, empty slots, page recovery and memory module
+copies. To compare real launches, check the detection completion timestamp,
+device order and profile results in the log. Debug logging includes the
+number of HID interfaces and enumeration time.
+
 ## Standalone startup and SDK waits
 
 On Windows, a standalone launch of fixed.10 spent about five seconds checking

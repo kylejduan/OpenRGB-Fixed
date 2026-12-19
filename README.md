@@ -29,6 +29,10 @@ compatibility still depends on upstream device support.
 
 ## What is fixed
 
+- **Hardware discovery** overlaps the Windows HID inventory with memory
+  detection. It reuses USB and receiver information within one scan and
+  avoids repeated board queries and memory reads. New scans still look
+  for newly connected devices.
 - **Standalone startup** uses a 50 ms timeout for the local SDK check. If a
   server answers, OpenRGB uses that connection to retrieve its devices. The
   client sleeps between replies, handles overlapping rescans, and stops during

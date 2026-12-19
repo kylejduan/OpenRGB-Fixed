@@ -10,6 +10,25 @@ if(OPENRGB_FIXED_SANITIZERS AND OPENRGB_FIXED_TSAN)
 endif()
 get_filename_component(OPENRGB_SOURCE "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
+add_executable(device_enumeration device_enumeration.cpp)
+if(WIN32)
+    target_include_directories(device_enumeration PRIVATE "${OPENRGB_SOURCE}/dependencies/libusb-1.0.27/include")
+endif()
+add_executable(spd_detection
+    spd_detection.cpp
+    "${OPENRGB_SOURCE}/i2c_smbus/i2c_smbus.cpp"
+    "${OPENRGB_SOURCE}/SPDAccessor/DDR4DirectAccessor.cpp"
+    "${OPENRGB_SOURCE}/SPDAccessor/DDR5DirectAccessor.cpp"
+    "${OPENRGB_SOURCE}/SPDAccessor/SPDAccessor.cpp"
+    "${OPENRGB_SOURCE}/SPDAccessor/SPDDetector.cpp"
+    "${OPENRGB_SOURCE}/SPDAccessor/SPDWrapper.cpp")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(spd_detection PRIVATE
+        "${OPENRGB_SOURCE}/SPDAccessor/EE1004Accessor_Linux.cpp"
+        "${OPENRGB_SOURCE}/SPDAccessor/SPD5118Accessor_Linux.cpp")
+endif()
+target_include_directories(spd_detection PRIVATE "${OPENRGB_SOURCE}/SPDAccessor" "${OPENRGB_SOURCE}/i2c_smbus")
+
 add_executable(logitech_receiver_lifetime
     logitech_receiver_lifetime.cpp
     "${OPENRGB_SOURCE}/Controllers/LogitechController/LogitechProtocolCommon.cpp")
@@ -77,7 +96,7 @@ add_executable(logitech_lighting_control
     logitech_lighting_control.cpp
     "${OPENRGB_SOURCE}/Controllers/LogitechController/LogitechProtocolCommon.cpp")
 
-foreach(test_target IN ITEMS network_client logitech_receiver_lifetime device_worker_lifetime device_worker_notifications corsair_v2_keepalive corsair_v2_drain corsair_v2_packet corsair_v2_endpoint log_manager logitech_lighting_control background_worker logitech_receiver_watcher logitech_receiver_enumeration logitech_connection_query logitech_lightspeed_modes)
+foreach(test_target IN ITEMS device_enumeration spd_detection network_client logitech_receiver_lifetime device_worker_lifetime device_worker_notifications corsair_v2_keepalive corsair_v2_drain corsair_v2_packet corsair_v2_endpoint log_manager logitech_lighting_control background_worker logitech_receiver_watcher logitech_receiver_enumeration logitech_connection_query logitech_lightspeed_modes)
     target_compile_features(${test_target} PRIVATE cxx_std_17)
     target_include_directories(${test_target} PRIVATE
         "${OPENRGB_SOURCE}"

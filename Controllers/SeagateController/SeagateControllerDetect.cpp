@@ -9,6 +9,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include <memory>
 #include "Detector.h"
 #include "SeagateController.h"
 #include "RGBController_Seagate.h"
@@ -24,9 +25,9 @@
 
 void DetectSeagateControllers()
 {
-    scsi_device_info * info = scsi_enumerate(NULL, NULL);
+    std::unique_ptr<scsi_device_info, decltype(&scsi_free_enumeration)> devices(scsi_enumerate(NULL, NULL), scsi_free_enumeration);
 
-    while(info)
+    for(scsi_device_info* info = devices.get(); info; info = info->next)
     {
         if(strncmp(info->vendor, "Seagate", 7) == 0 && strncmp(info->product, "FireCuda HDD", 12) == 0)
         {
@@ -40,10 +41,7 @@ void DetectSeagateControllers()
                 ResourceManager::get()->RegisterRGBController(rgb_controller);
             }
         }
-        info = info->next;
     }
-
-    scsi_free_enumeration(info);
 
 }   /* DetectSeagateControllers() */
 

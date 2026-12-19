@@ -40,6 +40,16 @@ void DetectGigabyteSuperIORGBControllers()
         return;
     }
 
+    unsigned int model = 0;
+    while(model < NUM_COMPATIBLE_DEVICES && board_dmi.find(compatible_devices[model].name) == std::string::npos)
+    {
+        ++model;
+    }
+    if(model == NUM_COMPATIBLE_DEVICES)
+    {
+        return;
+    }
+
     for(int sioaddr_idx = 0; sioaddr_idx < 2; sioaddr_idx++)
     {
         int sioaddr = sio_addrs[sioaddr_idx];
@@ -48,21 +58,11 @@ void DetectGigabyteSuperIORGBControllers()
 
         int val = (superio_inb(sioaddr, SIO_REG_DEVID) << 8) | superio_inb(sioaddr, SIO_REG_DEVID + 1);
 
-        switch(val & SIO_ID_MASK)
+        if((val & SIO_ID_MASK) == SIO_ITE8688_ID)
         {
-            case SIO_ITE8688_ID:
-                for(unsigned int i = 0; i < NUM_COMPATIBLE_DEVICES; i++)
-                {
-                    if(board_dmi.find(std::string(compatible_devices[i].name)) != std::string::npos)
-                    {
-                        GigabyteSuperIORGBController*     controller     = new GigabyteSuperIORGBController(sioaddr, "Gigabyte " + board_dmi);
-                        RGBController_GigabyteSuperIORGB* rgb_controller = new RGBController_GigabyteSuperIORGB(controller);
-
-                        ResourceManager::get()->RegisterRGBController(rgb_controller);
-                        break;
-                    }
-                }
-                break;
+            GigabyteSuperIORGBController*     controller     = new GigabyteSuperIORGBController(sioaddr, "Gigabyte " + board_dmi);
+            RGBController_GigabyteSuperIORGB* rgb_controller = new RGBController_GigabyteSuperIORGB(controller);
+            ResourceManager::get()->RegisterRGBController(rgb_controller);
         }
     }
 }   /* DetectGigabyteSuperIORGBControllers() */

@@ -11,6 +11,7 @@
 
 #include <libusb.h>
 #include "Detector.h"
+#include "USBDetection.h"
 #include "CorsairHydro2Controller.h"
 #include "RGBController_CorsairHydro2.h"
 
@@ -19,6 +20,12 @@
 
 void DetectCorsairHydro2Controllers()
 {
+#ifdef _WIN32
+    if(!USBDetection::MayHave(CORSAIR_VID, H100I_V2_PID))
+    {
+        return;
+    }
+#endif
     libusb_init(NULL);
 
     #ifdef _WIN32
