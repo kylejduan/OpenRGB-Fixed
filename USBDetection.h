@@ -2,6 +2,9 @@
 #pragma once
 
 #ifdef _WIN32
+// libusb includes winsock.h for timeval. Select Winsock 2 first so
+// translation units using the SDK client can include net_port.h later.
+#include <winsock2.h>
 #include <libusb.h>
 #include <algorithm>
 #include <cstdint>
