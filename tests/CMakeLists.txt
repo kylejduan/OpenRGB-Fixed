@@ -20,6 +20,7 @@ if(WIN32)
 endif()
 add_executable(device_enumeration device_enumeration.cpp)
 if(WIN32)
+    target_sources(device_enumeration PRIVATE "${OPENRGB_SOURCE}/USBDetection_Windows.cpp")
     target_include_directories(device_enumeration PRIVATE "${OPENRGB_SOURCE}/dependencies/libusb-1.0.27/include")
 endif()
 add_executable(spd_detection

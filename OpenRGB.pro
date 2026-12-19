@@ -355,6 +355,7 @@ win32:SOURCES +=                                                                
     AutoStart/AutoStart-Windows.cpp                                                             \
     startup/main_Windows.cpp                                                                    \
     startup/DeviceTiming_Windows.cpp                                                            \
+    USBDetection_Windows.cpp                                                                    \
 
 win32:HEADERS += $$CONTROLLER_H_WINDOWS
 

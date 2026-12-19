@@ -338,10 +338,10 @@ int main(int argc, char** argv)
     }
     else if(test == "receiver_recovers")
     {
-        // Without receiver hooks a transient failure simply resumes.
+        // Keep the receiver unavailable until its lost callback runs.
         assert(eventually([&] { return mouse.read_count() >= 1; }));
         receiver.fail = true;
-        std::this_thread::sleep_for(100ms);
+        assert(eventually([&] { return losses == 1; }) && "Observe removal before simulating recovery");
         const size_t lost = mouse.read_count();
         receiver.fail = false;
         assert(eventually([&] { return mouse.read_count() > lost; }) && "Resume polling when reads succeed again");
